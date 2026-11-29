@@ -13,6 +13,14 @@ GAME="$(basename "${ROM}")"
 PLATFORM="$(basename "${2:-segamodel2}")"
 CONFIG_DIR="/storage/.config/keisho"
 mkdir -p "${CONFIG_DIR}"
+if [ ! -e "${CONFIG_DIR}/keisho.ini" ]; then
+  for legacy in /storage/.config/sm2-emu/keisho.ini /storage/.config/sm2-emu/sm2-emu.ini; do
+    if [ -f "${legacy}" ]; then
+      cp -n "${legacy}" "${CONFIG_DIR}/keisho.ini"
+      break
+    fi
+  done
+fi
 
 if [ -r /usr/share/turnip/turnip-env.sh ]; then
   . /usr/share/turnip/turnip-env.sh
