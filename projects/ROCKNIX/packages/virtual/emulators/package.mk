@@ -78,7 +78,7 @@ case "${DEVICE}" in
     ;;
   SM6115)
     [ "${ENABLE_32BIT}" == "true" ] && EMUS_32BIT="box86 desmume-lr gpsp-lr pcsx_rearmed-lr yabadabadoo-lr"
-    PKG_EMUS+=" aethersx2-sa azahar-sa dolphin-sa drastic-sa mednafen melonds-sa supermodel-sa vita3kplus-sa vita3k-sa armsx2-sa"
+    PKG_EMUS+=" aethersx2-sa azahar-sa azahar-rf-sa dolphin-sa drastic-sa mednafen melonds-sa supermodel-sa vita3kplus-sa vita3k-sa armsx2-sa"
     LIBRETRO_CORES+=" beetle-psx-lr beetle-saturn-lr bsnes-lr bsnes-hd-lr dolphin-lr hakux-lr uae4arm-lr"
     ;;
   SDM845)
@@ -216,6 +216,7 @@ makeinstall_target() {
   case ${DEVICE} in
     RK3576|RK3566|T618|SDM845|SM8250|SM8550|SM8650|SM8750|S922X|RK3588|SM4450|SM6450|SM6115|AMD64)
       add_emu_core 3ds azahar azahar-sa true
+      [ "${DEVICE}" = "SM6115" ] && add_emu_core 3ds azahar-rf azahar-rf-sa false
       add_es_system 3ds
       install_script "Start Azahar.sh"
     ;;

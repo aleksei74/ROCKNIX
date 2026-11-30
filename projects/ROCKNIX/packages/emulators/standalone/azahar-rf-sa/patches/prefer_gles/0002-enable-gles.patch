@@ -1,0 +1,15 @@
+Subject: [PATCH] Enable use_gles for OpenGL ES rendering
+
+diff --git a/src/common/settings.h b/src/common/settings.h
+index dd3352a..b951cd5 100644
+--- a/src/common/settings.h
++++ b/src/common/settings.h
+@@ -570,7 +570,7 @@ struct Values {
+         GraphicsAPI::Software, GraphicsAPI::Vulkan, Keys::graphics_api};
+     // clang-format on
+     SwitchableSetting<u32> physical_device{0, Keys::physical_device};
+-    Setting<bool> use_gles{false, Keys::use_gles};
++    Setting<bool> use_gles{true, Keys::use_gles};
+     Setting<bool> renderer_debug{false, Keys::renderer_debug};
+     Setting<bool> pica_debugging{false, Keys::pica_debugging};
+     Setting<bool> dump_command_buffers{false, Keys::dump_command_buffers};

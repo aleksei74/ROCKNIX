@@ -1,0 +1,374 @@
+Subject: [PATCH] frontend: release native surfaces before destruction
+
+diff --git a/src/citra_qt/bootmanager.cpp b/src/citra_qt/bootmanager.cpp
+index 3ccf774..03aae45 100644
+--- a/src/citra_qt/bootmanager.cpp
++++ b/src/citra_qt/bootmanager.cpp
+@@ -2,6 +2,7 @@
+ // Licensed under GPLv3 or any later version
+ // Refer to the LICENSE.txt file included.
+ 
++#include <atomic>
+ #include <chrono>
+ #include <thread>
+ #include <QApplication>
+@@ -9,6 +10,7 @@
+ #include <QKeyEvent>
+ #include <QMessageBox>
+ #include <QPainter>
++#include <QPlatformSurfaceEvent>
+ #include <QWindow>
+ #include "citra_qt/bootmanager.h"
+ #include "citra_qt/citra_qt.h"
+@@ -217,7 +219,14 @@ public:
+             LOG_ERROR(Frontend, "Unable to create shared OpenGL context");
+         }
+ 
+-        surface = main_surface;
++        if (main_surface != nullptr) {
++            surface = main_surface;
++        } else {
++            offscreen_surface = std::make_unique<QOffscreenSurface>(nullptr);
++            offscreen_surface->setFormat(context->format());
++            offscreen_surface->create();
++            surface = offscreen_surface.get();
++        }
+     }
+ 
+     ~OpenGLSharedContext() {
+@@ -267,12 +276,35 @@ class DummyContext : public Frontend::GraphicsContext {};
+ 
+ class RenderWidget : public QWidget {
+ public:
+-    RenderWidget(GRenderWindow* parent) : QWidget(parent) {
++    RenderWidget(GRenderWindow* parent) : QWidget(parent), render_window(parent) {
+         setMouseTracking(true);
+         update();
+     }
+ 
+     virtual ~RenderWidget() = default;
++
++    bool event(QEvent* ev) override {
++        if (ev->type() == QEvent::PlatformSurface) {
++            const auto type = static_cast<QPlatformSurfaceEvent*>(ev)->surfaceEventType();
++            if (type == QPlatformSurfaceEvent::SurfaceAboutToBeDestroyed) {
++                native_surface_valid = false;
++                render_window->OnNativeSurfaceAboutToBeDestroyed();
++            } else if (type == QPlatformSurfaceEvent::SurfaceCreated) {
++                native_surface_valid = true;
++                render_window->OnNativeSurfaceCreated();
++            }
++        }
++        return QWidget::event(ev);
++    }
++
++protected:
++    bool IsNativeSurfaceValid() const {
++        return native_surface_valid;
++    }
++
++private:
++    GRenderWindow* render_window;
++    std::atomic_bool native_surface_valid{true};
+ };
+ 
+ #ifdef ENABLE_OPENGL
+@@ -329,7 +361,7 @@ public:
+     }
+ 
+     bool Present() {
+-        if (!isVisible()) {
++        if (!isVisible() || !IsNativeSurfaceValid()) {
+             return false;
+         }
+         if (!system.IsPoweredOn()) {
+@@ -699,6 +731,9 @@ bool GRenderWindow::InitRenderTarget() {
+         const RenderWidget dummy_widget{this};
+     }
+ 
++    // Create the top-level native window before the render child creates its own.
++    window()->winId();
++
+     first_frame = false;
+ 
+     const auto graphics_api = Settings::GetWorkingGraphicsAPI();
+@@ -756,6 +791,21 @@ bool GRenderWindow::InitRenderTarget() {
+     return true;
+ }
+ 
++void GRenderWindow::OnNativeSurfaceAboutToBeDestroyed() {
++    if (!system.IsPoweredOn()) {
++        return;
++    }
++    system.GPU().Renderer().NotifySurfaceAboutToBeDestroyed(is_secondary);
++}
++
++void GRenderWindow::OnNativeSurfaceCreated() {
++    if (!child_widget || !child_widget->windowHandle() || !system.IsPoweredOn()) {
++        return;
++    }
++    window_info = GetWindowSystemInfo(child_widget->windowHandle());
++    system.GPU().Renderer().NotifySurfaceChanged(is_secondary);
++}
++
+ void GRenderWindow::ReleaseRenderTarget() {
+     if (child_widget) {
+         layout()->removeWidget(child_widget);
+@@ -808,8 +858,11 @@ bool GRenderWindow::InitializeOpenGL() {
+         main_context = std::make_unique<OpenGLSharedContext>();
+     }
+ 
+-    auto child_context = CreateSharedContext();
+-    child->SetContext(std::move(child_context));
++    // The presentation context is only used from the GUI thread, which owns the native
++    // window, so it is the one context allowed to bind it.
++    auto gl_context = static_cast<OpenGLSharedContext*>(main_context.get());
++    child->SetContext(std::make_unique<OpenGLSharedContext>(gl_context->GetShareContext(),
++                                                            child_widget->windowHandle()));
+ 
+     auto format = child_widget->windowHandle()->format();
+     format.setSwapInterval(Settings::values.use_vsync.GetValue());
+@@ -902,10 +955,10 @@ std::unique_ptr<Frontend::GraphicsContext> GRenderWindow::CreateSharedContext()
+     const auto graphics_api = Settings::GetWorkingGraphicsAPI();
+     if (graphics_api == Settings::GraphicsAPI::OpenGL) {
+         auto gl_context = static_cast<OpenGLSharedContext*>(main_context.get());
+-        // Bind the shared contexts to the main surface in case the backend wants to take over
+-        // presentation
+-        return std::make_unique<OpenGLSharedContext>(gl_context->GetShareContext(),
+-                                                     child_widget->windowHandle());
++        // Shared contexts are used from other threads (async shader compilation, frame
++        // dumping), so they render to their own offscreen surface instead of the native
++        // window, whose surface can be destroyed at any time.
++        return std::make_unique<OpenGLSharedContext>(gl_context->GetShareContext(), nullptr);
+     }
+ #endif
+     return std::make_unique<DummyContext>();
+diff --git a/src/citra_qt/bootmanager.h b/src/citra_qt/bootmanager.h
+index e3ab7ba..45ff3a7 100644
+--- a/src/citra_qt/bootmanager.h
++++ b/src/citra_qt/bootmanager.h
+@@ -124,6 +124,10 @@ public:
+     GRenderWindow(QWidget* parent, EmuThread* emu_thread, Core::System& system, bool is_secondary);
+     ~GRenderWindow() override;
+ 
++    /// Native surface lifecycle notifications routed from the render widget.
++    void OnNativeSurfaceAboutToBeDestroyed();
++    void OnNativeSurfaceCreated();
++
+     // EmuWindow implementation.
+     void MakeCurrent() override;
+     void DoneCurrent() override;
+diff --git a/src/video_core/renderer_base.h b/src/video_core/renderer_base.h
+index cbd558d..4c65673 100644
+--- a/src/video_core/renderer_base.h
++++ b/src/video_core/renderer_base.h
+@@ -68,6 +68,9 @@ public:
+     // if second == true then it is the second screen
+     virtual void NotifySurfaceChanged(bool second) {}
+ 
++    /// The native surface is about to be destroyed.
++    virtual void NotifySurfaceAboutToBeDestroyed(bool second) {}
++
+     /// Returns the resolution scale factor relative to the native 3DS screen resolution: the
+     /// one asked for, or a lower one while the GPU cannot keep up with it, see GovernResolution
+     Common::ResolutionScale GetResolutionScaleFactor();
+diff --git a/src/video_core/renderer_vulkan/renderer_vulkan.cpp b/src/video_core/renderer_vulkan/renderer_vulkan.cpp
+index 0aca2a4..21389b9 100644
+--- a/src/video_core/renderer_vulkan/renderer_vulkan.cpp
++++ b/src/video_core/renderer_vulkan/renderer_vulkan.cpp
+@@ -2437,4 +2437,14 @@ void RendererVulkan::NotifySurfaceChanged(bool is_second_window) {
+     }
+ }
+ 
++void RendererVulkan::NotifySurfaceAboutToBeDestroyed(bool is_second_window) {
++    if (is_second_window) {
++        if (secondary_present_window_ptr) {
++            secondary_present_window_ptr->NotifySurfaceAboutToBeDestroyed();
++        }
++    } else {
++        main_present_window.NotifySurfaceAboutToBeDestroyed();
++    }
++}
++
+ } // namespace Vulkan
+diff --git a/src/video_core/renderer_vulkan/renderer_vulkan.h b/src/video_core/renderer_vulkan/renderer_vulkan.h
+index 56b1a89..790b114 100644
+--- a/src/video_core/renderer_vulkan/renderer_vulkan.h
++++ b/src/video_core/renderer_vulkan/renderer_vulkan.h
+@@ -114,6 +114,7 @@ public:
+     }
+ 
+     void NotifySurfaceChanged(bool second) override;
++    void NotifySurfaceAboutToBeDestroyed(bool second) override;
+ 
+     void SwapBuffers() override;
+     void ComposeFrame(u64 vblank) override;
+diff --git a/src/video_core/renderer_vulkan/vk_present_window.cpp b/src/video_core/renderer_vulkan/vk_present_window.cpp
+index c128c06..1a90db4 100644
+--- a/src/video_core/renderer_vulkan/vk_present_window.cpp
++++ b/src/video_core/renderer_vulkan/vk_present_window.cpp
+@@ -197,6 +197,12 @@ PresentWindow::~PresentWindow() {
+         instance.GetInstance().destroySurfaceKHR(next_surface);
+         next_surface = vk::SurfaceKHR{};
+     }
++#ifndef ANDROID
++    if (swapchain_dirty && surface) {
++        instance.GetInstance().destroySurfaceKHR(surface);
++        next_surface = surface = VK_NULL_HANDLE;
++    }
++#endif
+     device.destroyRenderPass(present_renderpass);
+     device.destroyRenderPass(present_renderpass_uncleared);
+     device.destroyRenderPass(direct_renderpass);
+@@ -462,7 +468,10 @@ void PresentWindow::Present(Frame* frame, u64 vblank) {
+     }
+     if (!use_present_thread) {
+         scheduler.WaitWorker();
+-        CopyToSwapchain(frame);
++        {
++            std::scoped_lock lock{swapchain_mutex};
++            CopyToSwapchain(frame);
++        }
+         free_queue.push(frame);
+         return;
+     }
+@@ -746,6 +755,34 @@ void PresentWindow::NotifySurfaceChanged() {
+ 
+     next_surface = CreateSurface(instance.GetInstance(), emu_window);
+     recreate_surface_cv.notify_one();
++#else
++    std::scoped_lock lock{swapchain_mutex};
++    if (surface_ok) {
++        return;
++    }
++    surface = CreateSurface(instance.GetInstance(), emu_window);
++    next_surface = surface;
++    surface_ok = true;
++    swapchain_dirty = true;
++#endif
++}
++
++void PresentWindow::NotifySurfaceAboutToBeDestroyed() {
++#ifndef ANDROID
++    std::scoped_lock lock{swapchain_mutex};
++    if (!surface_ok) {
++        return;
++    }
++    {
++        std::scoped_lock queue_lock{scheduler.submit_mutex, scheduler.present_mutex};
++        instance.GetDevice().waitIdle();
++    }
++    swapchain.OnSurfaceLost();
++    instance.GetInstance().destroySurfaceKHR(surface);
++    surface = VK_NULL_HANDLE;
++    next_surface = VK_NULL_HANDLE;
++    surface_ok = false;
++    swapchain_dirty = false;
+ #endif
+ }
+ 
+@@ -759,12 +796,35 @@ void PresentWindow::CopyToSwapchain(Frame* frame) {
+             surface = next_surface;
+         }
+ #endif
+-        std::scoped_lock submit_lock{scheduler.submit_mutex};
+-        graphics_queue.waitIdle();
++        std::scoped_lock queue_lock{scheduler.submit_mutex, scheduler.present_mutex};
++        instance.GetDevice().waitIdle();
+         swapchain.Create(frame->width, frame->height, surface, low_refresh_rate);
+         UpdateDisplay();
+     };
+ 
++#ifndef ANDROID
++    // Consume the render semaphore and signal the reuse fence even for a discarded frame.
++    const auto discard_frame = [&] {
++        const vk::PipelineStageFlags wait_stage = vk::PipelineStageFlagBits::eAllCommands;
++        const vk::SubmitInfo submit_info = {
++            .waitSemaphoreCount = 1,
++            .pWaitSemaphores = &frame->render_ready,
++            .pWaitDstStageMask = &wait_stage,
++        };
++        std::scoped_lock submit_lock{scheduler.submit_mutex};
++        graphics_queue.submit(submit_info, frame->present_done);
++    };
++    if (!surface_ok) {
++        discard_frame();
++        return;
++    }
++    if (swapchain_dirty) {
++        vsync_enabled = Settings::values.use_vsync.GetValue();
++        recreate_swapchain(false);
++        swapchain_dirty = false;
++    }
++#endif
++
+     const bool legacy_mode =
+         (Common::TraceMarkers::Experiments() & Common::TraceMarkers::LegacyPresentMode) != 0;
+     if (legacy_mode != legacy_present_mode) [[unlikely]] {
+@@ -790,6 +850,12 @@ void PresentWindow::CopyToSwapchain(Frame* frame) {
+ 
+     while (!swapchain.AcquireNextImage()) {
+         recreate_swapchain();
++#ifndef ANDROID
++        if (swapchain.NeedsRecreation()) {
++            discard_frame();
++            return;
++        }
++#endif
+     }
+ 
+     const vk::Image swapchain_image = swapchain.Image();
+diff --git a/src/video_core/renderer_vulkan/vk_present_window.h b/src/video_core/renderer_vulkan/vk_present_window.h
+index 711be39..41cd8d7 100644
+--- a/src/video_core/renderer_vulkan/vk_present_window.h
++++ b/src/video_core/renderer_vulkan/vk_present_window.h
+@@ -99,6 +99,9 @@ public:
+     /// This is called to notify the rendering backend of a surface change
+     void NotifySurfaceChanged();
+ 
++    /// Called from the UI thread right before the native surface is destroyed.
++    void NotifySurfaceAboutToBeDestroyed();
++
+     [[nodiscard]] vk::RenderPass Renderpass() const noexcept {
+         return present_renderpass;
+     }
+@@ -196,6 +199,9 @@ private:
+     /// State of the LegacyPresentMode experiment the swapchain was made for
+     bool legacy_present_mode{};
+     void* last_render_surface{};
++    // Guarded by swapchain_mutex on desktop.
++    bool surface_ok{true};
++    bool swapchain_dirty{};
+     GpuSpanMeter copy_meter;
+ 
+     bool draws_into_swapchain{};
+diff --git a/src/video_core/renderer_vulkan/vk_swapchain.cpp b/src/video_core/renderer_vulkan/vk_swapchain.cpp
+index 024cd37..e5863ed 100644
+--- a/src/video_core/renderer_vulkan/vk_swapchain.cpp
++++ b/src/video_core/renderer_vulkan/vk_swapchain.cpp
+@@ -433,6 +433,11 @@ void Swapchain::SetSurfaceProperties() {
+     }
+ }
+ 
++void Swapchain::OnSurfaceLost() {
++    Destroy();
++    surface = VK_NULL_HANDLE;
++}
++
+ void Swapchain::Destroy() {
+     vk::Device device = instance.GetDevice();
+     if (swapchain) {
+diff --git a/src/video_core/renderer_vulkan/vk_swapchain.h b/src/video_core/renderer_vulkan/vk_swapchain.h
+index 03bef91..e837310 100644
+--- a/src/video_core/renderer_vulkan/vk_swapchain.h
++++ b/src/video_core/renderer_vulkan/vk_swapchain.h
+@@ -28,6 +28,9 @@ public:
+     /// Creates (or recreates) the swapchain with a given size.
+     void Create(u32 width, u32 height, vk::SurfaceKHR surface, bool low_refresh_rate);
+ 
++    /// Destroys the swapchain and forgets the surface when the native window is going away.
++    void OnSurfaceLost();
++
+     /// Acquires the next image in the swapchain.
+     bool AcquireNextImage();
+ 
