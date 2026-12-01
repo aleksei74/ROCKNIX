@@ -1,0 +1,16 @@
+--- a/src/video_core/renderer_vulkan/vk_instance.cpp
++++ b/src/video_core/renderer_vulkan/vk_instance.cpp
+@@ -602,11 +602,11 @@
+                 .sampleRateShading = features.sampleRateShading,
+                 .logicOp = features.logicOp,
+                 .samplerAnisotropy = features.samplerAnisotropy,
++                // ETC1 textures kept in their blocks (Instance::GetEtcBlockTraits)
++                .textureCompressionETC2 = features.textureCompressionETC2,
+                 .fragmentStoresAndAtomics = features.fragmentStoresAndAtomics,
+                 .shaderStorageImageMultisample = features.shaderStorageImageMultisample,
+                 .shaderClipDistance = features.shaderClipDistance,
+-                // ETC1 textures kept in their blocks (Instance::GetEtcBlockTraits)
+-                .textureCompressionETC2 = features.textureCompressionETC2,
+             },
+         },
+         vk::PhysicalDevicePortabilitySubsetFeaturesKHR{},
