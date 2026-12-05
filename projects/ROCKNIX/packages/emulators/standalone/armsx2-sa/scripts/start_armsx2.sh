@@ -217,9 +217,16 @@ fi
 #Graphic driver fixes
 @GRAPHICS@
 
-#Vulkan driver: Adreno 6xx/7xx builds ship ARMSX2's own Turnip. Point the
+#Vulkan driver: Adreno 6xx/7xx/8xx builds ship ARMSX2's own Turnip. Point the
 #loader at it for this process only, unless the system driver was chosen.
 ARMSX2_ICD="/usr/share/armsx2-sa/turnip/freedreno_icd.aarch64.json"
+case "${HW_DEVICE:-}" in
+  SM6450|SM8750)
+    if [ "${VKDRIVER}" != "armsx2" ]; then
+      VKDRIVER=system
+    fi
+    ;;
+esac
 if [ -f "${ARMSX2_ICD}" ] && [ "${VKDRIVER}" != "system" ]; then
   export VK_DRIVER_FILES="${ARMSX2_ICD}"
 fi

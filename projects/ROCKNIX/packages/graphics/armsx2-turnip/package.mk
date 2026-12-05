@@ -2,14 +2,14 @@
 # Copyright (C) 2026-present ROCKNIX (https://github.com/ROCKNIX)
 
 PKG_NAME="armsx2-turnip"
-PKG_VERSION="axfl1-011"
-PKG_SHA256="b3c888b40587f0d30513709f6c5ae6f0171da4279bbf77d17511a0fb317560fa"
+PKG_VERSION="axfl3-007"
+PKG_SHA256="3eaf04dd6a73487ba9792fce062185132ee834418c824c247c2babb54518dce1"
 PKG_LICENSE="MIT"
 PKG_SITE="https://github.com/bmdhacks/armsx2-turnip"
 PKG_URL="${PKG_SITE}/releases/download/${PKG_VERSION}/turnip-${PKG_VERSION}-aarch64.tar.gz"
 PKG_SOURCE_DIR="turnip/${PKG_VERSION}"
 PKG_DEPENDS_TARGET="toolchain"
-PKG_LONGDESC="Prebuilt Mesa Turnip (Adreno 6xx/7xx Vulkan) with ARMSX2's fixes, loaded only by ARMSX2."
+PKG_LONGDESC="Prebuilt Mesa Turnip (Adreno 6xx/7xx/8xx Vulkan) with ARMSX2's fixes, loaded only by ARMSX2."
 PKG_TOOLCHAIN="manual"
 # Keep the release binary byte-identical, so its sha256 identifies it on device
 PKG_BUILD_FLAGS="-strip"
