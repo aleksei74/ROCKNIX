@@ -1,0 +1,165 @@
+diff --git a/dm/gfx/vk_android/vka_texlimit.h b/dm/gfx/vk_android/vka_texlimit.h
+--- a/dm/gfx/vk_android/vka_texlimit.h
++++ b/dm/gfx/vk_android/vka_texlimit.h
+@@ -16,6 +16,7 @@
+        VKTL_WS_FRAMES = 8,        // an image used in this frame or the VKTL_WS_FRAMES before it is the scene's working set: the pressure policy never takes it back
+        VKTL_GPU_FRAMES = 120 };   // an image whose content is only the GPU's (rendered, not uploaded): kept whatever its age, unless the system is stalling hard on memory; then it goes after this many unused frames and after every image that can be uploaded again
+ #define VKTL_FLOOR (512 * VKTL_MIB)
++#define VKTL_LOW_RAM_FLOOR (96 * VKTL_MIB)
+ #define VKTL_12GB (12 * 1024 * VKTL_MIB)   // the 12 GB class: the reserve rules below treat MemTotal at or under this differently
+ 
+ typedef struct {
+@@ -43,8 +44,8 @@
+ enum { VKTL_PSI_STEP = 8 };          // give back at most an eighth of what is not the working set in one update
+ 
+ // The switches: DM_VK_IMG_RESERVE_MB picks the RAM reserve's rule, DM_VK_IMG_PSI the pressure policy, and the three marks the policy's thresholds
+-typedef struct { int mb; int psi; double hold, ease, shrink; } vktl_cfg;
+-static inline vktl_cfg vktl_cfg_default(void) { vktl_cfg c = {0, 1, VKTL_PSI_HOLD, VKTL_PSI_EASE, VKTL_PSI_SHRINK}; return c; }
++typedef struct { int mb; int psi; double hold, ease, shrink; int low_ram; } vktl_cfg;
++static inline vktl_cfg vktl_cfg_default(void) { vktl_cfg c = {0, 1, VKTL_PSI_HOLD, VKTL_PSI_EASE, VKTL_PSI_SHRINK, 0}; return c; }
+ // The values an env switch gave, made safe: a mark that is not a finite positive percent, or an ease mark at or above the hold mark, would press and ease on the same
+ // reading and flap the cache at every update, so the default fills in for it (the thrashed cache is worse than the mark the player asked for). DM_VK_IMG_PSI has two
+ // policies, 0 and 1, and anything else is the default's
+@@ -58,6 +59,8 @@
+     return c;
+ }
+ 
++static inline int vktl_small_ram(uint64_t total) { return total && total <= 4096 * VKTL_MIB; }
++static inline uint64_t vktl_floor(const vktl_cfg *c) { return c->low_ram && c->psi ? VKTL_LOW_RAM_FLOOR : VKTL_FLOOR; }
+ static inline uint64_t vktl_sub(uint64_t a, uint64_t b) { return a > b ? a - b : 0; }
+ // What RAM keeps free for the game's own growth, the rest of the process and the system.
+ //   DM_VK_IMG_RESERVE_MB > 0   that many MiB
+@@ -97,18 +100,25 @@
+     if (!pressed || in->psi_some10 < c->shrink || in->img_bytes <= in->ws_bytes) return lim;
+     uint64_t l = in->img_bytes - (in->img_bytes - in->ws_bytes) / VKTL_PSI_STEP;
+     if (l < lim) lim = l;
+-    return lim < VKTL_FLOOR ? VKTL_FLOOR : lim;
++    return lim < vktl_floor(c) ? vktl_floor(c) : lim;
+ }
+ // The limit in bytes; floor when nothing is known
+ static inline uint64_t vktl_limit(const vktl_in *in, const vktl_cfg *c, int pressed) {
+     uint64_t lim = UINT64_MAX;
+-    if (in->mem_total && in->mem_avail) { uint64_t l = in->img_bytes + vktl_sub(in->mem_avail, vktl_reserve(in->mem_total, c, pressed)); if (l < lim) lim = l; }
++    if (in->mem_total && in->mem_avail) {
++        uint64_t reserve = vktl_reserve(in->mem_total, c, pressed);
++        uint64_t l = in->img_bytes + vktl_sub(in->mem_avail, reserve);
++        if (c->low_ram && c->psi && in->mem_avail < reserve)
++            l = vktl_sub(in->img_bytes, reserve - in->mem_avail);
++        if (l < lim) lim = l;
++    }
+     if (in->heap_budget) {   // the budget is the process's whole share of the heap: what else uses it (guest RAM, buffers, other images) is not the cache's
+         uint64_t other = vktl_sub(in->heap_usage, in->img_bytes);
+         uint64_t l = vktl_sub(in->heap_budget - in->heap_budget / 16, other); if (l < lim) lim = l;
+     } else if (in->heap_size) { uint64_t l = in->heap_size / 2; if (l < lim) lim = l; }   // (no budget: half the heap, which on a unified-memory phone is the RAM)
+-    if (lim == UINT64_MAX || lim < VKTL_FLOOR) lim = VKTL_FLOOR;
++    if (lim == UINT64_MAX || lim < vktl_floor(c)) lim = vktl_floor(c);
+     if (c->psi) lim = vktl_pressure_limit(lim, in, c, pressed);
++    if (c->low_ram && c->psi && lim < in->ws_bytes) lim = in->ws_bytes;
+     return lim;
+ }
+ // Prune down to this once over the limit. Under pressure no margin: the 16th exists so one new image does not start another prune, but while the cache holds at what
+@@ -119,7 +129,7 @@
+     return ws_bytes > t ? ws_bytes : t;
+ }
+ // The bytes the shipped policy will not prune under: the floor, or the working set when that is larger (a scene over the floor keeps its own)
+-static inline uint64_t vktl_keep_bytes(uint64_t ws_bytes) { return ws_bytes > VKTL_FLOOR ? ws_bytes : VKTL_FLOOR; }
++static inline uint64_t vktl_keep_bytes(uint64_t ws_bytes, const vktl_cfg *c) { return ws_bytes > vktl_floor(c) ? ws_bytes : vktl_floor(c); }
+ // Whether the working set is protected at all: by the shipped policy, and not under DM_VK_IMG_LIMIT_MB, which replaces the rule and this guard with the pinned limit
+ static inline int vktl_ws_active(const vktl_cfg *c, int pinned) { return c->psi == 1 && !pinned; }
+ // Whether this image is the working set (`cur_frame - last_frame` within VKTL_WS_FRAMES: evicting one of those makes the next frames upload it again, which is the churn
+@@ -133,7 +143,7 @@
+ }
+ // Whether taking evict_bytes out would leave less than what the policy keeps (an eviction is whole images, so one can cross the working set or the floor)
+ static inline int vktl_guard_ws(const vktl_cfg *c, int pinned, uint64_t total_bytes, uint64_t evict_bytes, uint64_t ws_bytes) {
+-    return vktl_ws_active(c, pinned) && vktl_sub(total_bytes, evict_bytes) < vktl_keep_bytes(ws_bytes);
++    return vktl_ws_active(c, pinned) && vktl_sub(total_bytes, evict_bytes) < vktl_keep_bytes(ws_bytes, c);
+ }
+ // A prune spread over frames (DM_VK_PRUNE_MS: a budget of replay-thread time a frame gives to evictions). A miss prunes when the cache is over its limit, or when the
+ // last prune ran out of its frame's budget (more) before the cache was down to its target (vktl_target's value, given by the caller)
+diff --git a/dm/gfx/vk_android/vka_tex.c b/dm/gfx/vk_android/vka_tex.c
+--- a/dm/gfx/vk_android/vka_tex.c
++++ b/dm/gfx/vk_android/vka_tex.c
+@@ -1804,7 +1804,18 @@
+     c.hold = VKA_ENVF("DM_VK_IMG_PSI_HOLD", VKTL_PSI_HOLD);
+     c.ease = VKA_ENVF("DM_VK_IMG_PSI_EASE", VKTL_PSI_EASE);
+     c.shrink = VKA_ENVF("DM_VK_IMG_PSI_SHRINK", VKTL_PSI_SHRINK);
+-    return vktl_cfg_check(c);   // (vktl_cfg_check: a hold mark at or under the ease mark flaps, so the defaults fill in for it)
++    c = vktl_cfg_check(c);
++#ifdef NX_LINUX
++    static _Atomic int detected = -1;
++    int low = atomic_load(&detected);
++    if (low < 0) {
++        long pages = sysconf(_SC_PHYS_PAGES), size = sysconf(_SC_PAGESIZE);
++        low = pages > 0 && size > 0 && vktl_small_ram((uint64_t)pages * (uint64_t)size);
++        atomic_store(&detected, low);
++    }
++    c.low_ram = c.psi && VKA_ENV("DM_VK_IMG_LOW_RAM", low) != 0;
++#endif
++    return c;
+ }
+ enum { IK_GPU, IK_ZERO_SHARED, IK_BC, IK_RAW, IK_SPARSE, IK_CLEARED, IK_N };
+ static const char *const ik_name[IK_N] = {"GPU-written", "zero-shared, not yet written", "from storage, block-compressed", "from storage, uncompressed", "sparse", "cleared, never written"};
+@@ -2176,7 +2187,7 @@
+     vktl_cfg cfg = img_cfg();
+     int env = VKA_ENV("DM_VK_IMG_LIMIT_MB", 0);
+     g_img_pinned = env > 0;
+-    if (g_img_lim && cur_frame < g_lim_frame + (g_psi.pressed ? 15 : 60)) return;
++    if (g_img_lim && cur_frame < g_lim_frame + ((g_psi.pressed || cfg.low_ram) ? 15 : 60)) return;
+     g_lim_frame = cur_frame;
+     uint64_t imgs = g_img_bytes + vka_imem_zbytes();
+     vktl_in in = {.img_bytes = imgs, .psi_some10 = -1};
+@@ -2205,13 +2216,14 @@
+     lim = vklr_ceiling(lim, ceil_mb << 20);
+     // The state vktl_pressure_limit gives RAM back in, and so the one vktl_evictable may take a GPU-written image in: the policy's own shrink mark, not a literal. With the
+     // pressure term off there is no such state, so the gate stays shut, as the build before this rule had it
+-    g_psi_shrink = env <= 0 && cfg.psi == 1 && pressed && in.psi_some10 >= cfg.shrink;
++    g_psi_shrink = env <= 0 && !cfg.low_ram && cfg.psi == 1 && pressed && in.psi_some10 >= cfg.shrink;
+     if (pressed != was) {
+         static _Atomic int np;
+         if (atomic_fetch_add(&np, 1) < 32) VLOG("image cache: memory pressure %.1f %% (some avg10): %s, limit %llu MiB, images %.0f MiB (working set %.0f MiB, MemAvailable %.0f MiB, reserve %.0f MiB)", in.psi_some10 < 0 ? 0 : in.psi_some10,
+                                                  pressed ? (in.psi_some10 >= cfg.shrink ? "shrinking" : "holding") : "eased, the RAM rule again", (unsigned long long)(lim >> 20), imgs / 1048576.0,
+                                                  in.ws_bytes / 1048576.0, in.mem_avail / 1048576.0, vktl_reserve(in.mem_total, &cfg, pressed) / 1048576.0);
+     }
++    if (!old && cfg.low_ram && env <= 0) VLOG("low-RAM image cache: 96 MiB floor, reclaim below reserve, GPU-written images protected (DM_VK_IMG_LOW_RAM=0: off)");
+     g_img_lim = lim; g_img_ws = in.ws_bytes;
+     uint64_t d = lim > old ? lim - old : old - lim;
+     static _Atomic int nl;
+diff --git a/dm/host/tests/t_android_texlimit.c b/dm/host/tests/t_android_texlimit.c
+--- a/dm/host/tests/t_android_texlimit.c
++++ b/dm/host/tests/t_android_texlimit.c
+@@ -231,9 +231,9 @@
+     CHECK(vktl_ws_active(&fix, 0) && !vktl_ws_active(&fix, 1) && !vktl_ws_active(&off, 0), "and that is vktl_ws_active, the one answer the prune and the diag share");
+     CHECK(vktl_guard_ws(&fix, 0, 600 * MIB, 128 * MIB, 472 * MIB) && !vktl_guard_ws(&fix, 0, 600 * MIB, 32 * MIB, 472 * MIB), "the guard refuses an image that would leave less than the floor (or the working set)");
+     CHECK(!vktl_guard_ws(&fix, 1, 600 * MIB, 128 * MIB, 472 * MIB) && !vktl_guard_ws(&off, 0, 600 * MIB, 128 * MIB, 472 * MIB), "not under a pinned limit, and not with the pressure term off");
+-    CHECK(vktl_guard_ws(&fix, 0, 2000 * MIB, 128 * MIB, 1900 * MIB) && vktl_keep_bytes(1900 * MIB) == 1900 * MIB, "a working set over the floor is what the guard keeps");
+-    CHECK(vktl_sub(600 * MIB, 600 * MIB) < vktl_keep_bytes(0), "a lone 600 MiB image is the whole cache: evicting it would leave 0, so it stays");
+-    CHECK(vktl_sub(600 * MIB, 32 * MIB) >= vktl_keep_bytes(0) && vktl_sub(600 * MIB, 128 * MIB) < vktl_keep_bytes(0), "of two images, the one that would cross 512 MiB is the one refused");
++    CHECK(vktl_guard_ws(&fix, 0, 2000 * MIB, 128 * MIB, 1900 * MIB) && vktl_keep_bytes(1900 * MIB, &fix) == 1900 * MIB, "a working set over the floor is what the guard keeps");
++    CHECK(vktl_sub(600 * MIB, 600 * MIB) < vktl_keep_bytes(0, &fix), "a lone 600 MiB image is the whole cache: evicting it would leave 0, so it stays");
++    CHECK(vktl_sub(600 * MIB, 32 * MIB) >= vktl_keep_bytes(0, &fix) && vktl_sub(600 * MIB, 128 * MIB) < vktl_keep_bytes(0, &fix), "of two images, the one that would cross 512 MiB is the one refused");
+ 
+     // ---- a working set over the limit: uploaded once, then kept over it, not again every frame ----
+     sim w1 = {.n = 1200, .use = 900, .adv = 0, .frames = 120, .each = 2 * MIB, .mem_total = 16 * GIB, .avail0 = 2048 * MIB, .psi = 0.0, .cfg = off};
+@@ -320,6 +320,22 @@
+             "a prune is due over the limit, or while a spread one is above its target"); }
+       CHECK(!vktl_budget_spent(0, 8, ~0ull) && !vktl_budget_spent(5, 0, 9) && !vktl_budget_spent(5, 7, 9) && vktl_budget_spent(5, 8, 5) && !vktl_budget_spent(5, 8, 4),
+             "the budget: none at 0, the first eviction always, the clock every 8"); }
++    { vktl_cfg low = vktl_cfg_default(); low.low_ram = 1; low.mb = 1024;
++      vktl_in in = {.mem_total = 3484 * MIB, .mem_avail = 773 * MIB, .img_bytes = 140 * MIB, .ws_bytes = 9 * MIB, .psi_some10 = 0};
++      CHECK(vktl_small_ram(in.mem_total) && vktl_small_ram(4096 * MIB) && !vktl_small_ram(4097 * MIB) && !vktl_small_ram(0), "4 GiB RAM boundary");
++      CHECK(vktl_limit(&in, &low, 0) == 96 * MIB, "low RAM reclaims below reserve without PSI");
++      CHECK(!vktl_guard_ws(&low, 0, 140 * MIB, 32 * MIB, 9 * MIB), "cold image can be reclaimed");
++      CHECK(vktl_guard_ws(&low, 0, 140 * MIB, 64 * MIB, 9 * MIB), "low floor is protected");
++      in.mem_avail = 299 * MIB; in.img_bytes = 349 * MIB; in.ws_bytes = 240 * MIB;
++      CHECK(vktl_limit(&in, &low, 0) == 240 * MIB, "field working set remains protected");
++      CHECK(vktl_guard_ws(&low, 0, 349 * MIB, 110 * MIB, 240 * MIB), "eviction must not cross working set");
++      CHECK(vktl_skip_ws(&low, 0, 100, 95), "recent images stay");
++      CHECK(!vktl_evictable(1000, 1, 0, 1, 0, 0, 0), "GPU-only content is not safely reconstructible");
++      low.low_ram = 0;
++      CHECK(vktl_limit(&in, &low, 0) == 512 * MIB, "old policy unchanged");
++      low.low_ram = 1; low.psi = 0;
++      CHECK(vktl_limit(&in, &low, 0) == 512 * MIB, "explicit PSI opt-out keeps old policy");
++    }
+     if (!fails) printf("t_android_texlimit: ok\n");
+     return fails != 0;
+ }
