@@ -1,0 +1,207 @@
+diff --git a/dm/gfx/vk_android/vka_lowram.h b/dm/gfx/vk_android/vka_lowram.h
+--- a/dm/gfx/vk_android/vka_lowram.h
++++ b/dm/gfx/vk_android/vka_lowram.h
+@@ -21,6 +21,13 @@
+ // The image cache's limit under a ceiling (0 = none): the smaller of the two
+ static inline uint64_t vklr_ceiling(uint64_t limit, uint64_t ceiling) { return ceiling && limit > ceiling ? ceiling : limit; }
+ 
++static inline uint64_t vklr_scratch_block(int low) { return (low ? 8u : 16u) * VKTL_MIB; }
++static inline uint64_t vklr_scratch_budget(int low) { return (low ? 32u : 64u) * VKTL_MIB; }
++static inline int vklr_scratch_trim(int low, int idle, uint64_t size, uint64_t kept) {
++    return idle && (size > vklr_scratch_block(low) || kept + size > vklr_scratch_budget(low));
++}
++static inline double vklr_zshare_min(int low, int botw) { return low && botw ? 32.0 : 4.0; }
++int vka_rocknix_lowram(void);         // Linux host, at most 4 GiB RAM (DM_VK_ROCKNIX_LOW_RAM overrides)
+ int vka_low_ram(void);                 // the predicate, decided once (vka_tex.c)
+ int vka_low_ram_place_part_mb(void);   // the profile's low_ram_place_part_mb where the keys apply, else 0
+ int vka_low_ram_app_pool_mb(void);     // the profile's low_ram_app_pool_mb where the keys apply, else 0 (hle_svc.c app_pool: read at the SDK's start, before Vulkan)
+diff --git a/dm/gfx/vk_android/vka_tex.c b/dm/gfx/vk_android/vka_tex.c
+--- a/dm/gfx/vk_android/vka_tex.c
++++ b/dm/gfx/vk_android/vka_tex.c
+@@ -565,6 +565,7 @@
+     if (tbuf && (f->kind >= 3 || compressed(f) || !nvn_tbuf_rows(d->width, f->bpb, 1, &tbw, &tbh, &tbrow) || tbw > V.props.limits.maxImageDimension2D || tbh > V.props.limits.maxImageDimension2D)) {
+         VRED_ONCE("buffer texture serial %llu: %u elements of format %#x have no 2D-row image (first case)", (unsigned long long)t->serial, d->width, d->format); return NULL; }
+     vka_img *im = calloc(1, sizeof *im);
++    if (!im) { VRED_ONCE("image metadata: out of host memory"); return NULL; }
+     im->serial = t->serial; im->mem = t->mem; im->d = *d; im->L = t->L; im->f = *f; im->refs = 1;
+     im->last_frame = vka_frame();
+     im->last_fence = vka_fence_last();
+@@ -646,7 +647,8 @@
+     // such a view: without this bit its 2D view was refused outright, "no view of shape 0x1", and it read as unbound)
+     if (is3d && (u & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT))) fl |= VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT;
+     // Zero-shared images (below): a large GPU-content image the caller makes (g_zwant: vka_tex_get, its content ST_ZERO) is made to alias the zeroed memory of its create info
+-    int zs = g_zwant && VKA_ENV("DM_VK_ZSHARE", 1) && vkz_candidate(t->L.size, (uint64_t)(VKA_ENVF("DM_VK_ZSHARE_MB", 4.0) * 1048576.0),
++    double zs_min = vklr_zshare_min(vka_rocknix_lowram(), !strcmp(DM_GAME_ID, "01007EF00011E000"));
++    int zs = g_zwant && VKA_ENV("DM_VK_ZSHARE", 1) && vkz_candidate(t->L.size, (uint64_t)(VKA_ENVF("DM_VK_ZSHARE_MB", zs_min) * 1048576.0),
+                                                                     vkz_max(f->kind >= 3, V.driver_id == VK_DRIVER_ID_MESA_TURNIP, (int64_t)VKA_ENVF("DM_VK_ZSHARE_MAX_MB", -1.0)), res, im->samples, is3d, compressed(f),
+                                                                     (d->flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET | NVN_TEXTURE_FLAGS_DISPLAY)) != 0);
+     if (zs) fl |= VK_IMAGE_CREATE_ALIAS_BIT;
+@@ -1797,6 +1799,20 @@
+ static int g_psi_shrink;    // the pressure policy is pressed past its shrink mark at the last update: GPU-written images may go too (vktl_evictable)
+ static int g_img_pinned;    // DM_VK_IMG_LIMIT_MB is set: the pinned limit replaces the policy's rule, its working set and its guard (vktl_ws_active)
+ // The texture cache's switches (vka_texlimit.h): DM_VK_IMG_RESERVE_MB picks the RAM reserve's rule, DM_VK_IMG_PSI the pressure policy, and the three marks its thresholds
++int vka_rocknix_lowram(void) {
++#ifdef NX_LINUX
++    static _Atomic int detected = -1;
++    int low = atomic_load(&detected);
++    if (low < 0) {
++        long pages = sysconf(_SC_PHYS_PAGES), size = sysconf(_SC_PAGESIZE);
++        low = pages > 0 && size > 0 && vktl_small_ram((uint64_t)pages * (uint64_t)size);
++        atomic_store(&detected, low);
++    }
++    return VKA_ENV("DM_VK_ROCKNIX_LOW_RAM", low) != 0;
++#else
++    return 0;
++#endif
++}
+ static vktl_cfg img_cfg(void) {
+     vktl_cfg c = vktl_cfg_default();
+     c.mb = VKA_ENV("DM_VK_IMG_RESERVE_MB", 0);
+@@ -1806,14 +1822,7 @@
+     c.shrink = VKA_ENVF("DM_VK_IMG_PSI_SHRINK", VKTL_PSI_SHRINK);
+     c = vktl_cfg_check(c);
+ #ifdef NX_LINUX
+-    static _Atomic int detected = -1;
+-    int low = atomic_load(&detected);
+-    if (low < 0) {
+-        long pages = sysconf(_SC_PHYS_PAGES), size = sysconf(_SC_PAGESIZE);
+-        low = pages > 0 && size > 0 && vktl_small_ram((uint64_t)pages * (uint64_t)size);
+-        atomic_store(&detected, low);
+-    }
+-    c.low_ram = c.psi && VKA_ENV("DM_VK_IMG_LOW_RAM", low) != 0;
++    c.low_ram = c.psi && VKA_ENV("DM_VK_IMG_LOW_RAM", vka_rocknix_lowram()) != 0;
+ #endif
+     return c;
+ }
+@@ -2260,7 +2269,12 @@
+         t_prune = now_ns();
+     }
+     static prune_ent *c; static int ccap; int nc = 0;
+-    if (ccap < g_nlive) { ccap = g_nlive + 256; c = realloc(c, (size_t)ccap * sizeof *c); }
++    if (ccap < g_nlive) {
++        int cap = g_nlive + 256;
++        prune_ent *next = realloc(c, (size_t)cap * sizeof *c);
++        if (!next) { VRED_ONCE("image cache prune: out of host memory"); return; }
++        c = next; ccap = cap;
++    }
+     uint64_t done_fence = vka_done(); int video = dm_movie_playing();
+     // A texture a shader reads only through the pool (a bindless handle from a record in a storage buffer: Ocarina of Time's lightmaps) is never bound by a draw,
+     // so its last_frame does not move: evicting it rewrote its slot (redirty_ids), write_tex made it again at the next submission, and the cache evicted and
+diff --git a/dm/gfx/vk_android/vka_dev.c b/dm/gfx/vk_android/vka_dev.c
+--- a/dm/gfx/vk_android/vka_dev.c
++++ b/dm/gfx/vk_android/vka_dev.c
+@@ -13,6 +13,7 @@
+ #include "vka_tlsig.h"
+ #include "vk_android.h"   // PEANUTS: vka_guest_enabled
+ #include "vka_auto.h"
++#include "vka_lowram.h"
+ _Static_assert(VKA_DRV_QCOM == VK_DRIVER_ID_QUALCOMM_PROPRIETARY && VKA_DRV_TURNIP == VK_DRIVER_ID_MESA_TURNIP, "vka_auto.h driver IDs");
+ 
+ // One "[auto] KEY=value because driver_id=N (name)" line for each automatic default by driver this device takes (vka_auto.h), once per run at device creation; a switch
+@@ -981,7 +982,9 @@
+ }
+ static int sblk_idle(const sblk *b, uint64_t done, uint64_t udone) { return b->fence <= (b->up ? udone : done); }
+ static sblk *sblk_new(VkDeviceSize n) {
+-    sblk *b = calloc(1, sizeof *b); b->size = n;
++    sblk *b = calloc(1, sizeof *b);
++    if (!b) { VRED_ONCE("scratch metadata: out of host memory"); return NULL; }
++    b->size = n;
+     VkBufferCreateInfo bi = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = n, .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                                                                          VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |   // expanded indices and instance tables   // PEANUTS: bounded draw ranges
+                                                                          VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT};   // indirect: the {count, 1, 1} copies of indirect mesh draws (vka_exec.c mdx_copy). PEANUTS: texel: the copy of a buffer texture (vka_draw.c tbuf_view)
+@@ -992,7 +995,7 @@
+     VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = mr.size, .memoryTypeIndex = t};
+     void *p = NULL;
+     if (t == UINT32_MAX || vk.vkAllocateMemory(V.dev, &ai, NULL, &b->mem) || vk.vkBindBufferMemory(V.dev, b->buf, b->mem, 0) || vk.vkMapMemory(V.dev, b->mem, 0, VK_WHOLE_SIZE, 0, &p)) {
+-        VRED("scratch block of %llu bytes not allocated", (unsigned long long)n); if (b->mem) vk.vkFreeMemory(V.dev, b->mem, NULL); vk.vkDestroyBuffer(V.dev, b->buf, NULL); free(b); return NULL; }
++        VRED("scratch block of %llu bytes not allocated", (unsigned long long)n); vk.vkDestroyBuffer(V.dev, b->buf, NULL); if (b->mem) vk.vkFreeMemory(V.dev, b->mem, NULL); free(b); return NULL; }
+     b->ptr = p; atomic_fetch_add(&g_scratch_bytes, n); atomic_fetch_add(&g_scratch_n, 1); vka_mem_grew(n); return b;
+ }
+ uint64_t vka_scratch_bytes(uint32_t *blocks) { if (blocks) *blocks = atomic_load(&g_scratch_n); return atomic_load(&g_scratch_bytes); }
+@@ -1007,17 +1010,24 @@
+          scr / 1048576.0, ns, (pl + img + sp + scr) / 1048576.0);
+ }
+ // Idle blocks (their value reached) larger than the standard 16 MiB, or beyond 64 MiB of idle blocks in all, are freed (under g_smu): at every miss and at every retire.
++// ROCKNIX low-RAM: 8 MiB blocks, up to 32 MiB of idle blocks.
+ // Kept, every block stayed for the process's life: Mario Kart World 1.8.0's boot uploads (levels of up to 144 MiB, each in a block of its size) left 1.4 GB of scratch
+ // before its first frame, and the phone's low-memory killer stopped it
+ static void sblk_trim(uint64_t done, uint64_t udone) {
+-    VkDeviceSize idle = 0;
++    int low = vka_rocknix_lowram();
++    VkDeviceSize idle = 0, freed = 0;
+     for (sblk **pp = &g_busy; *pp;) {
+         sblk *b = *pp;
+         int id = sblk_idle(b, done, udone);
+-        if (id && (b->size > (16u << 20) || idle + b->size > (64u << 20))) {
++        if (vklr_scratch_trim(low, id, b->size, idle)) {
+             *pp = b->next; vk.vkUnmapMemory(V.dev, b->mem); vk.vkDestroyBuffer(V.dev, b->buf, NULL); vk.vkFreeMemory(V.dev, b->mem, NULL);
+-            atomic_fetch_sub(&g_scratch_bytes, b->size); atomic_fetch_sub(&g_scratch_n, 1); free(b);
++            freed += b->size; atomic_fetch_sub(&g_scratch_bytes, b->size); atomic_fetch_sub(&g_scratch_n, 1); free(b);
+         } else { if (id) idle += b->size; pp = &b->next; }
++    }
++    if (low && freed) {
++        static _Atomic int n;
++        if (atomic_fetch_add(&n, 1) < 16)
++            VLOG("low-RAM scratch trim: %.1f MiB freed, %.1f MiB remaining", freed / 1048576.0, atomic_load(&g_scratch_bytes) / 1048576.0);
+     }
+ }
+ int vka_scratch(VkDeviceSize n, VkDeviceSize align, vka_span *out) {
+@@ -1032,7 +1042,8 @@
+         for (sblk **pp = &g_busy; *pp; pp = &(*pp)->next) if ((*pp)->size >= n && sblk_idle(*pp, done, udone) && (!best || (*pp)->size < (*best)->size)) best = pp;
+         b = NULL; if (best) { b = *best; *best = b->next; }
+         sblk_trim(done, udone);
+-        if (!b) b = sblk_new(n > (16u << 20) ? (n + 0xFFFF) & ~(VkDeviceSize)0xFFFF : 16u << 20);
++        VkDeviceSize standard = vklr_scratch_block(vka_rocknix_lowram());
++        if (!b) b = sblk_new(n > standard ? (n + 0xFFFF) & ~(VkDeviceSize)0xFFFF : standard);
+         if (!b) { pthread_mutex_unlock(&g_smu); return 0; }
+         b->used = 0; b->up = c; b->next = g_open[c]; g_open[c] = b; o = 0;
+     }
+@@ -1044,7 +1055,12 @@
+ static void retire(int c, uint64_t value) {
+     pthread_mutex_lock(&g_smu);
+     while (g_open[c]) { sblk *b = g_open[c]; g_open[c] = b->next; b->fence = value; b->next = g_busy; g_busy = b; }
+-    if (c) { g_ubytes = 0; sblk_trim(vka_done(), up_done()); }   // (the submission's blocks are trimmed at a miss only: a game that takes more than 16 MiB a frame would make and free them every frame)
++    if (c) { g_ubytes = 0; sblk_trim(vka_done(), up_done()); }   // (normally submission blocks are trimmed at a miss only, to avoid churn)
++    else if (vka_rocknix_lowram()) {
++        static unsigned retires;
++        if (!(++retires & 31) && atomic_load(&g_scratch_bytes) > vklr_scratch_budget(1))
++            sblk_trim(vka_done(), up_done());
++    }
+     pthread_mutex_unlock(&g_smu);
+ }
+ void vka_scratch_retire(uint64_t fence) { retire(0, fence); }
+@@ -1112,7 +1128,7 @@
+ VkCommandBuffer vka_up_point(VkCommandBuffer cb) {
+     if (g_ui < 0 || cb != g_ub[g_ui].cb) return cb;
+     pthread_mutex_lock(&g_smu); VkDeviceSize n = g_ubytes; pthread_mutex_unlock(&g_smu);
+-    double mb = VKA_ENVF("DM_VK_UPLOAD_BATCH_MB", 64.0);
++    double mb = VKA_ENVF("DM_VK_UPLOAD_BATCH_MB", vka_rocknix_lowram() ? 32.0 : 64.0);
+     if ((double)n < mb * 1048576.0) return cb;
+     vka_up_flush();
+     VkCommandBuffer nb = vka_up_begin(); return nb ? nb : up_fallback();
+@@ -1149,7 +1165,7 @@
+ // replay thread holds no lock (vka_tex_get after the table lock, chunk, the commit): the present and other threads that take the image table do not wait for the GPU
+ void vka_up_throttle(void) {
+     if (!g_utl) return;
+-    double cap = VKA_ENVF("DM_VK_UPLOAD_INFLIGHT_MB", 256.0) * 1048576.0;
++    double cap = VKA_ENVF("DM_VK_UPLOAD_INFLIGHT_MB", vka_rocknix_lowram() ? 128.0 : 256.0) * 1048576.0;
+     for (;;) {
+         uint64_t udone = up_done(), oldest = UINT64_MAX; VkDeviceSize fl = 0;
+         pthread_mutex_lock(&g_smu);
+diff --git a/dm/host/tests/t_android_lowram.c b/dm/host/tests/t_android_lowram.c
+--- a/dm/host/tests/t_android_lowram.c
++++ b/dm/host/tests/t_android_lowram.c
+@@ -38,6 +38,13 @@
+     in.img_bytes = 900 * MIB; in.ws_bytes = 700 * MIB; in.psi_some10 = 30.0;
+     CHECK(vklr_ceiling(vktl_limit(&in, &fix, 1), 1024 * MIB) == 900 * MIB - (900 * MIB - 700 * MIB) / VKTL_PSI_STEP, "pressure gives back an eighth of what is not the working set, under the ceiling");
+     CHECK(vklr_ceiling(vktl_limit(&in, &off, 1), 1024 * MIB) == 1024 * MIB, "with the pressure term off the measured rule is upstream's, and the ceiling holds it");
++    CHECK(vklr_scratch_block(0) == 16 * MIB && vklr_scratch_budget(0) == 64 * MIB, "old scratch policy");
++    CHECK(vklr_scratch_block(1) == 8 * MIB && vklr_scratch_budget(1) == 32 * MIB, "low RAM scratch policy");
++    CHECK(!vklr_scratch_trim(1, 0, 128 * MIB, 32 * MIB), "in-flight block never trimmed");
++    CHECK(!vklr_scratch_trim(1, 1, 8 * MIB, 24 * MIB), "idle block fits");
++    CHECK(vklr_scratch_trim(1, 1, 8 * MIB, 32 * MIB), "idle cache over budget");
++    CHECK(vklr_scratch_trim(1, 1, 16 * MIB, 0) && !vklr_scratch_trim(0, 1, 16 * MIB, 0), "large idle block trimmed only by low RAM policy");
++    CHECK(vklr_zshare_min(1, 1) == 32.0 && vklr_zshare_min(0, 1) == 4.0 && vklr_zshare_min(1, 0) == 4.0, "BOTW small zero-shared images only");
+     if (!fails) printf("t_android_lowram: ok\n");
+     return fails != 0;
+ }
