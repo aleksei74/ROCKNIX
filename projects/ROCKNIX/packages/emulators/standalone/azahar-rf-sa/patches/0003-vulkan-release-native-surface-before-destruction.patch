@@ -305,19 +305,22 @@ index c128c06..1a90db4 100644
      const bool legacy_mode =
          (Common::TraceMarkers::Experiments() & Common::TraceMarkers::LegacyPresentMode) != 0;
      if (legacy_mode != legacy_present_mode) [[unlikely]] {
-@@ -790,6 +850,12 @@ void PresentWindow::CopyToSwapchain(Frame* frame) {
- 
+@@ -949,6 +949,15 @@
+     }
      while (!swapchain.AcquireNextImage()) {
          recreate_swapchain();
 +#ifndef ANDROID
 +        if (swapchain.NeedsRecreation()) {
++            if (is_main_window) {
++                pacer.EndImageWait(std::chrono::steady_clock::now());
++            }
 +            discard_frame();
 +            return;
 +        }
 +#endif
      }
- 
-     const vk::Image swapchain_image = swapchain.Image();
+     if (is_main_window) {
+         pacer.EndImageWait(std::chrono::steady_clock::now());
 diff --git a/src/video_core/renderer_vulkan/vk_present_window.h b/src/video_core/renderer_vulkan/vk_present_window.h
 index 711be39..41cd8d7 100644
 --- a/src/video_core/renderer_vulkan/vk_present_window.h

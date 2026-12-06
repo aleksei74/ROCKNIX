@@ -2,7 +2,7 @@
 # Copyright (C) 2024-present ROCKNIX (https://github.com/ROCKNIX)
 
 PKG_NAME="azahar-rf-sa"
-PKG_VERSION="2050605feff91b039491ecf39b347a76ce8a80b5"
+PKG_VERSION="8fc2a9ac5dca9fb2f7a2acc5c58c0e5100a40d5e"
 PKG_LICENSE="GPL-3.0-or-later"
 PKG_SITE="https://github.com/rfandango/azahar-rf"
 PKG_URL="${PKG_SITE}.git"
