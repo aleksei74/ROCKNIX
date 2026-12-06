@@ -618,6 +618,7 @@ if [[ "${ROMNAME}" == *".sh" ]] && [ ! "${PLATFORM}" = "ports" ] && [ ! "${PLATF
         ${GAMESCOPE_CMD} "${ROMNAME}" &>>${OUTPUT_LOG}
         ret_error=$?
 else
+        rocknix_apply_vulkan_driver "${EMULATOR}" "${PLATFORM}" "${BASEROMNAME}"
         ${VERBOSE} && log $0 "Executing $(eval echo ${RUNTHIS})"
         eval game_scope ${RUNTHIS} &>>${OUTPUT_LOG}
         ret_error=$?

@@ -22,10 +22,6 @@ if [ ! -e "${CONFIG_DIR}/keisho.ini" ]; then
   done
 fi
 
-if [ -r /usr/share/turnip/turnip-env.sh ]; then
-  . /usr/share/turnip/turnip-env.sh
-  rocknix_turnip_apply sm2-emu "$(get_setting turnip_driver "${PLATFORM}" "${GAME}")"
-fi
 
 if [ -r /usr/share/malisx2/malisx2-env.sh ]; then
   . /usr/share/malisx2/malisx2-env.sh

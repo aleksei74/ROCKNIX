@@ -1,0 +1,80 @@
+--- a/es-app/src/guis/GuiMenu.cpp
++++ b/es-app/src/guis/GuiMenu.cpp
+@@ -31,6 +31,7 @@
+ #include "VolumeControl.h"
+ #include <SDL_events.h>
+ #include <algorithm>
++#include <fstream>
+ #include "utils/Platform.h"
+ #include "utils/FileSystemUtil.h"
+ 
+@@ -3292,10 +3293,48 @@
+ 	});
+ }
+ 
+-void GuiMenu::openSystemOptionsConfiguration(Window* mWindow, std::string configName)
++void GuiMenu::openSystemOptionsConfiguration(Window* mWindow, std::string configName, SystemData* systemData)
+ {
+ 	GuiSettings* guiSystemOptions = new GuiSettings(mWindow, _("SYSTEM OPTIONS").c_str());
+ 	bool cfound = false;
++
++	const std::string turnipDir = "/usr/share/armsx2-sa/turnip/";
++	if (Utils::FileSystem::exists(turnipDir + "freedreno_icd.aarch64.json") &&
++		Utils::FileSystem::exists(turnipDir + "libvulkan_freedreno.so"))
++	{
++		std::ifstream supportedFile(turnipDir + "emulators");
++		std::set<std::string> supported;
++		std::string emulator;
++		while (supportedFile >> emulator)
++			supported.insert(emulator);
++
++		auto emulators = systemData->getEmulators();
++		if (std::any_of(emulators.begin(), emulators.end(), [&supported](const EmulatorData& emul) {
++			return supported.count(emul.name) != 0;
++		}))
++		{
++			auto conf = SystemConf::getInstance();
++			std::string selected = conf->get(configName + ".vulkan_driver");
++			if (selected.empty() && configName != systemData->getName())
++				selected = conf->get(systemData->getName() + ".vulkan_driver");
++			if (selected.empty())
++				selected = conf->get("system.vulkan_driver");
++			if (selected.empty())
++				selected = conf->get("vulkan_driver");
++			if (selected.empty())
++				selected = conf->get("global.vulkan_driver");
++
++			auto driver = std::make_shared<OptionListComponent<std::string>>(mWindow, _("VULKAN DRIVER"), false);
++			driver->add(_("SYSTEM MESA"), "system", selected != "armsx2");
++			driver->add("ARMSX2 Turnip", "armsx2", selected == "armsx2");
++			guiSystemOptions->addWithLabel(_("VULKAN DRIVER"), driver);
++			guiSystemOptions->addSaveFunc([driver, configName] {
++				if (driver->changed())
++					SystemConf::getInstance()->set(configName + ".vulkan_driver", driver->getSelected());
++			});
++		}
++	}
++
+ 
+ #if defined(S922X) || defined(RK3588) || defined(RK3399)|| defined(RK3576)|| defined(SM4450) || defined(SM6115) || defined(SM8250) || defined(SM8550) || defined(SM8650)
+ 	// Core chooser
+@@ -6333,7 +6372,7 @@
+ 	}
+ 
+ 	// System settings
+-	systemConfiguration->addEntry(_("SYSTEM OPTIONS"), true, [mWindow, configName] { openSystemOptionsConfiguration(mWindow, configName); });
++	systemConfiguration->addEntry(_("SYSTEM OPTIONS"), true, [mWindow, configName, systemData] { openSystemOptionsConfiguration(mWindow, configName, systemData); });
+ 	if (Utils::Platform::GetEnv("DEVICE_SCANOUT_SCALING") == "true")
+ 		systemConfiguration->addEntry(_("SCALING AND SHARPENING"), true, [mWindow, configName] { openResolutionScalingSettings(mWindow, configName); });
+ 
+--- a/es-app/src/guis/GuiMenu.h
++++ b/es-app/src/guis/GuiMenu.h
+@@ -87,7 +87,7 @@
+ 	static void openLatencyReductionConfiguration(Window* mWindow, std::string configName);
+ 	void dtbOverlayItem(Window* window, GuiSettings *s, const std::string dtb_type);
+ 
+-	static void openSystemOptionsConfiguration(Window* mWindow, std::string configName);
++	static void openSystemOptionsConfiguration(Window* mWindow, std::string configName, SystemData* systemData);
+ 
+ 	static void addDecorationSetOptionListComponent(Window* window, GuiSettings* parentWindow, const std::vector<DecorationSetInfo>& sets, const std::string& configName = "global");
+ 	static void createDecorationItemTemplate(Window* window, std::vector<DecorationSetInfo> sets, std::string data, ComponentListRow& row);

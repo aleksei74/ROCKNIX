@@ -13,10 +13,6 @@ PLATFORM="$(basename "${2:-xbox}")"
 HDD="/storage/.config/hakux/hdd"
 mkdir -p "$HDD"
 
-if [ -r /usr/share/turnip/turnip-env.sh ]; then
-  . /usr/share/turnip/turnip-env.sh
-  rocknix_turnip_apply hakux "$(get_setting turnip_driver "$PLATFORM" "$GAME")"
-fi
 
 export SDL_VIDEODRIVER=wayland
 export HAKUX_NATIVE_BASE=/storage/.cache/hakux

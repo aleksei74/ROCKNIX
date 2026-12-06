@@ -142,7 +142,7 @@ esac
 
 case "${ARCH}:${DEVICE}" in
   aarch64:SDM845|aarch64:SM4450|aarch64:SM6115|aarch64:SM6450|aarch64:SM8250|aarch64:SM8550|aarch64:SM8650|aarch64:SM8750)
-    PKG_EMUS+=" peanuts-native-sa"
+    PKG_EMUS+=" peanuts-native-sa armsx2-turnip"
     ;;
 esac
 
