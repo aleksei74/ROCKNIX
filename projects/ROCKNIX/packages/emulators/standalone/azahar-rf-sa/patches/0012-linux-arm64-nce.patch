@@ -1,0 +1,409 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 9eeceb7fd..86d7e9d3d 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -151,6 +151,7 @@ CMAKE_DEPENDENT_OPTION(ENABLE_OPENGL "Enables the OpenGL renderer" ${DEFAULT_ENA
+ # NetBSD doesn't support Vulkan yet, remove this check when it does.
+ CMAKE_DEPENDENT_OPTION(ENABLE_VULKAN "Enables the Vulkan renderer" ON "NOT (BSD MATCHES \"NetBSD\")" OFF)
+ 
++option(ENABLE_LINUX_ARM64_NCE "Compile experimental Linux ARM64 native execution" OFF)
+ option(ENABLE_DISCORD_RPC "Enables Discord Rich Presence" OFF)
+ 
+ option(ENABLE_MICROPROFILE "Enables microprofile capabilities" OFF)
+diff --git a/src/core/CMakeLists.txt b/src/core/CMakeLists.txt
+index 0861fe870..2ef141480 100644
+--- a/src/core/CMakeLists.txt
++++ b/src/core/CMakeLists.txt
+@@ -582,7 +582,8 @@ target_sources(citra_core PRIVATE
+     arm/nce/nce_support.cpp
+     arm/nce/nce_support.h
+ )
+-if (ANDROID AND "arm64" IN_LIST ARCHITECTURE)
++if ("arm64" IN_LIST ARCHITECTURE AND
++    (ANDROID OR (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND ENABLE_LINUX_ARM64_NCE)))
+     target_compile_definitions(citra_core PRIVATE CITRA_NCE=1)
+     target_sources(citra_core PRIVATE
+         arm/nce/arm_nce.cpp
+diff --git a/src/core/arm/nce/nce_support.cpp b/src/core/arm/nce/nce_support.cpp
+index 4e4ad7500..d1b086fde 100644
+--- a/src/core/arm/nce/nce_support.cpp
++++ b/src/core/arm/nce/nce_support.cpp
+@@ -9,12 +9,14 @@
+ #include "common/settings.h"
+ #include "common/trace_markers.h"
+ 
+-#if defined(__ANDROID__) && defined(__aarch64__)
++#if defined(__aarch64__) && (defined(__ANDROID__) || (defined(__linux__) && defined(CITRA_NCE)))
+ #include <cstdio>
+ #include <cstdlib>
+ #include <string>
++#ifdef __ANDROID__
+ #include <dlfcn.h>
+ #include <sys/system_properties.h>
++#endif
+ #include <unistd.h>
+ #define CITRA_NCE_HOST 1
+ #endif
+@@ -26,8 +28,14 @@ namespace Core::NCE {
+ namespace {
+ 
+ bool HostRuns32BitCode() {
++#ifdef __ANDROID__
+     char value[PROP_VALUE_MAX]{};
+     return __system_property_get("ro.product.cpu.abilist32", value) > 0 && value[0] != '\0';
++#else
++    // The kernel gives the final answer when starting the static ARM runner.
++    // If exec or its sandbox setup fails, RF continues with the JIT.
++    return true;
++#endif
+ }
+ 
+ /// The host's processors, a bit each (as many as the system has, up to 32)
+@@ -93,6 +101,22 @@ unsigned Aarch32CoreMask() {
+ }
+ 
+ std::string RunnerPath() {
++#ifndef __ANDROID__
++#ifdef ROCKNIX_RF_NCE_PORTABLE
++    // Private Ports test build only: its runner must sit beside the executable.
++    char executable[4096];
++    const auto size = readlink("/proc/self/exe", executable, sizeof(executable));
++    if (size <= 0 || static_cast<std::size_t>(size) >= sizeof(executable)) {
++        return {};
++    }
++    const std::string self(executable, static_cast<std::size_t>(size));
++    const auto slash = self.rfind('/');
++    return slash == std::string::npos ? std::string{} : self.substr(0, slash) + "/nce-runner";
++#else
++    // Do not launch a runner from writable game or config directories.
++    return "/usr/libexec/azahar-rf/nce-runner";
++#endif
++#else
+     Dl_info info{};
+     if (dladdr(reinterpret_cast<const void*>(&RunnerPath), &info) == 0 ||
+         info.dli_fname == nullptr) {
+@@ -105,11 +129,17 @@ std::string RunnerPath() {
+         return {};
+     }
+     return path.substr(0, slash) + "/libnce_runner.so";
++#endif
+ }
+ 
+ bool NativeExecutionWanted() {
+-    if (!Settings::values.use_cpu_jit.GetValue() ||
+-        !Settings::values.use_native_execution.GetValue() ||
++#ifdef __ANDROID__
++    const bool enabled = Settings::values.use_native_execution.GetValue();
++#else
++    const char* opt_in = std::getenv("ROCKNIX_AZAHAR_RF_NCE");
++    const bool enabled = opt_in && opt_in[0] == '1' && opt_in[1] == '\0';
++#endif
++    if (!Settings::values.use_cpu_jit.GetValue() || !enabled ||
+         (Common::TraceMarkers::Experiments5() & Common::TraceMarkers::NoNativeExecution) != 0) {
+         return false;
+     }
+@@ -173,7 +203,7 @@ unsigned RunnerCoreMask() {
+ }
+ 
+ long Tunable(const char* name, long fallback) {
+-#ifdef CITRA_ENABLE_TRACE_MARKERS
++#if defined(CITRA_ENABLE_TRACE_MARKERS) && defined(__ANDROID__)
+     char value[PROP_VALUE_MAX]{};
+     const std::string property = std::string("debug.azahar.nce_") + name;
+     if (__system_property_get(property.c_str(), value) > 0 && value[0] != '\0') {
+diff --git a/src/core/arm/nce/runner/linux_divzero.c b/src/core/arm/nce/runner/linux_divzero.c
+new file mode 100644
+index 000000000..1a1944acc
+--- /dev/null
++++ b/src/core/arm/nce/runner/linux_divzero.c
+@@ -0,0 +1,11 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// Trap rather than requiring libc's raise() in a freestanding runner.
++__attribute__((noreturn)) int __aeabi_idiv0(int ignored) {
++    (void)ignored;
++    __builtin_trap();
++}
++
++__attribute__((noreturn)) long long __aeabi_ldiv0(long long ignored) {
++    (void)ignored;
++    __builtin_trap();
++}
+diff --git a/src/core/arm/nce/runner/runner.c b/src/core/arm/nce/runner/runner.c
+index dbcb8581e..fe5338573 100644
+--- a/src/core/arm/nce/runner/runner.c
++++ b/src/core/arm/nce/runner/runner.c
+@@ -29,6 +29,7 @@ typedef uint64_t u64;
+ 
+ // ---- System calls (ARM EABI numbers) --------------------------------------------------------
+ 
++#define NR_restart_syscall 0
+ #define NR_exit 1
+ #define NR_write 4
+ #define NR_close 6
+@@ -1750,6 +1751,12 @@ struct NceCore* nce_svc_from_stub(u32 number) {
+ }
+ 
+ static void on_signal(int sig, struct siginfo32* si, struct ucontext32* uc) {
++    // A call the filter turned away that was not made from the emulated address space
++    // (install_filter): none of the runner's own, so the program has got into the runner's code
++    // or brought its own up here. Nothing was called, and there is nothing to go on with.
++    if (sig == SIGSYS && uc->mc.r[15] > NCE_GUEST_TOP) {
++        fail("nce: a system call the runner does not make,", si->field1);
++    }
+     u32 here;
+     struct ThreadInfo* ti = (struct ThreadInfo*)((u32)&here & ~(ALT_STACK_SIZE - 1));
+     if (ti->magic != THREAD_MAGIC) {
+@@ -1815,7 +1822,10 @@ static void on_signal(int sig, struct siginfo32* si, struct ucontext32* uc) {
+         load_guest(core, ti, uc);
+         return;
+     }
+-    if (pc >= NCE_GUEST_TOP || pc < NCE_GUEST_BOTTOM) {
++    // (a turned-away call's address is behind its instruction: the last one of the emulated
++    // address space has NCE_GUEST_TOP itself, as the filter has it)
++    const u32 at = sig == SIGSYS ? pc - 1 : pc;
++    if (at >= NCE_GUEST_TOP || at < NCE_GUEST_BOTTOM) {
+         // Only the runner's own code runs up there and in the stubs, and nothing of it should
+         // fault. A stub's call stops the run anyway, unless the runner answers it itself: the
+         // next such call is handed over then (nce_svc_fast), and the emulator asks again should
+@@ -1975,6 +1985,8 @@ static void* map_anonymous(u32 size, u32 alignment) {
+     return (void*)aligned;
+ }
+ 
++static void install_filter(void);
++
+ /// The thread that runs the programs of all cores, one at a time as the emulator asks
+ static void core_main(u32 index) {
+     // Its signal stack, with what the handler needs at its bottom
+@@ -2002,6 +2014,8 @@ static void core_main(u32 index) {
+         // (this thread only; refused where the system does not allow it, and then as it was)
+         sys3(NR_setpriority, PRIO_PROCESS, 0, ctl->thread_nice);
+     }
++    // Set up: from here on only the calls a thread that runs programs makes
++    install_filter();
+     __atomic_store_n(&ctl->hand.thread_id, ti->tid, __ATOMIC_SEQ_CST);
+ 
+     ti->core = wait_command(__atomic_load_n(&ctl->hand.status, __ATOMIC_ACQUIRE));
+@@ -2157,24 +2171,97 @@ struct sock_fprog {
+     const struct sock_filter* filter;
+ };
+ 
++/// What the filter is shown of a call: its number, the kind of program, the address behind its
++/// instruction, and its arguments (the low words)
++#define CALL_NUMBER 0
++#define CALL_ARCH 4
++#define CALL_ADDRESS 8
++#define CALL_ARG(n) (16 + 8 * (n))
++#define F_LOAD 0x20 // the accumulator from the call's data at k
++#define F_JEQ 0x15  // jump if it equals k
++#define F_JGT 0x25  // jump if it is above k
++#define F_RET 0x06  // the verdict k
++/// Where a jump goes while the filter is written: the two verdicts at its end (any other value is
++/// how many instructions it skips)
++#define TO_ALLOW 0xFEu
++#define TO_REFUSE 0xFFu
++
++/// The calls the thread may make from now on. The kernel keeps to it whatever becomes of the
++/// runner's memory, and it cannot be taken off again.
++///
++/// The emulated program's code is the host's own instructions here, and nothing keeps it out of
++/// the runner's: it can jump to them with registers of its choice, write the stubs, and read and
++/// write all the runner has. So where a call comes from says little:
++/// - one from the emulated address space is turned away to SIGSYS and is the program's
++///   supervisor call (on_signal);
++/// - from anywhere else only what the runner itself calls once it runs programs goes through, by
++///   number, and by its arguments where it could reach further than the runner's own memory, its
++///   own threads and the emulator's memory it was given. None of them opens a file, a socket or
++///   another process, so there is nothing beyond those to get at. Any other call is turned away
++///   too, and ends the runner (on_signal): the emulator goes on with its JIT.
++/// Each of the runner's two threads installs it when it is set up, before a program can run.
+ static void install_filter(void) {
+-    // A call made from the emulated program's code is turned away to SIGSYS; the runner's own
+-    // pass
+-    static const struct sock_filter filter[] = {
+-        {0x20, 0, 0, 4},                         // ld arch
+-        {0x15, 0, 3, AUDIT_ARCH_ARM},            // jeq ARM, else allow
+-        {0x20, 0, 0, 8},                         // ld instruction_pointer (low word)
+-        {0x35, 1, 0, NCE_GUEST_TOP},             // jge GUEST_TOP: allow
+-        {0x06, 0, 0, SECCOMP_RET_TRAP},          // ret trap
+-        {0x06, 0, 0, SECCOMP_RET_ALLOW},         // ret allow
+-    };
+-    static const struct sock_fprog prog = {sizeof(filter) / sizeof(filter[0]), 0, filter};
++    struct sock_filter filter[40];
++    u32 n = 0;
++#define F(code_, jt_, jf_, k_)                                                                     \
++    filter[n++] = (struct sock_filter){(u16)(code_), (u8)(jt_), (u8)(jf_), (u32)(k_)}
++    F(F_LOAD, 0, 0, CALL_ARCH);
++    F(F_JEQ, 0, TO_REFUSE, AUDIT_ARCH_ARM);
++    // (the address is behind the instruction: the call at the very end of the emulated address
++    // space has NCE_GUEST_TOP itself)
++    F(F_LOAD, 0, 0, CALL_ADDRESS);
++    F(F_JGT, 1, 0, NCE_GUEST_TOP);
++    F(F_RET, 0, 0, SECCOMP_RET_TRAP);
++    F(F_LOAD, 0, 0, CALL_NUMBER);
++    // Whatever their arguments: the return from a signal's handler, and a call the kernel makes
++    // again itself after it stopped the thread in one; the runner's own memory; its own
++    // registers and times; and its end
++    static const u32 any[] = {NR_rt_sigreturn, NR_restart_syscall, NR_mprotect,
++                              NR_mremap,       NR_munmap,          NR_ARM_cacheflush,
++                              NR_ARM_set_tls,  NR_rt_sigprocmask,  NR_getppid,
++                              NR_getrusage,    NR_exit_group};
++    for (u32 i = 0; i < sizeof(any) / sizeof(any[0]); i++) {
++        F(F_JEQ, TO_ALLOW, 0, any[i]);
++    }
++    // A wait for a word or a wake of those who wait (the other operations are not the runner's)
++    F(F_JEQ, 0, 2, NR_futex);
++    F(F_LOAD, 0, 0, CALL_ARG(1));
++    F(F_JGT, TO_REFUSE, TO_ALLOW, FUTEX_WAKE);
++    // Memory of no file, or of the emulator's
++    F(F_JEQ, 0, 3, NR_mmap2);
++    F(F_LOAD, 0, 0, CALL_ARG(4));
++    F(F_JEQ, TO_ALLOW, 0, 0xFFFFFFFFu);
++    F(F_JEQ, TO_ALLOW, TO_REFUSE, NCE_FD_BACKING);
++    // A signal to one of the runner's own threads
++    F(F_JEQ, 0, 2, NR_tgkill);
++    F(F_LOAD, 0, 0, CALL_ARG(0));
++    F(F_JEQ, TO_ALLOW, TO_REFUSE, runner_pid);
++    // Its last words (fail)
++    F(F_JEQ, 0, 2, NR_write);
++    F(F_LOAD, 0, 0, CALL_ARG(0));
++    F(F_JEQ, TO_ALLOW, TO_REFUSE, 2);
++    const u32 refuse = n;
++    F(F_RET, 0, 0, SECCOMP_RET_TRAP);
++    const u32 allow = n;
++    F(F_RET, 0, 0, SECCOMP_RET_ALLOW);
++#undef F
++    for (u32 i = 0; i < n; i++) {
++        if ((filter[i].code & 0x07u) != 0x05u) {
++            continue;
++        }
++        if (filter[i].jt >= TO_ALLOW) {
++            filter[i].jt = (u8)((filter[i].jt == TO_ALLOW ? allow : refuse) - (i + 1));
++        }
++        if (filter[i].jf >= TO_ALLOW) {
++            filter[i].jf = (u8)((filter[i].jf == TO_ALLOW ? allow : refuse) - (i + 1));
++        }
++    }
++    const struct sock_fprog prog = {(u16)n, 0, filter};
+     sys5(NR_prctl, PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
+     const long r = sys5(NR_prctl, PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &prog, 0, 0);
+     if (r != 0) {
+         fail("nce: no seccomp filter", (u32)-r);
+     }
+-    ctl->features |= NCE_FEATURE_HAS_SECCOMP;
+ }
+ 
+ static void probe_fpscr(void) {
+@@ -2288,8 +2375,10 @@ void nce_main(void) {
+ 
+     probe_fpscr();
+     install_handlers();
+-    install_filter();
+     start_core(0);
++    // (the thread for the programs has installed its own by the time it gives its id below)
++    install_filter();
++    ctl->features |= NCE_FEATURE_HAS_SECCOMP;
+     // Ready once the thread for the programs is there to be signalled
+     while (__atomic_load_n(&ctl->hand.thread_id, __ATOMIC_ACQUIRE) == 0) {
+         relax();
+diff --git a/src/core/arm/nce/test/nce_selftest.cpp b/src/core/arm/nce/test/nce_selftest.cpp
+index eda6dbf2e..a8767a772 100644
+--- a/src/core/arm/nce/test/nce_selftest.cpp
++++ b/src/core/arm/nce/test/nce_selftest.cpp
+@@ -13,6 +13,9 @@
+ #include <cstdlib>
+ #include <cstring>
+ #include <ctime>
++#include <string>
++#include <vector>
++#include <elf.h>
+ #include <sys/mman.h>
+ #include <sys/syscall.h>
+ #include <unistd.h>
+@@ -66,6 +69,48 @@ std::uint64_t Now() {
+     return std::uint64_t(ts.tv_sec) * 1000000000ull + ts.tv_nsec;
+ }
+ 
++/// Where the runner's own code has the instruction for a call to the host's kernel (`svc #0`)
++/// when it runs, as its file says; 0 if none is found
++std::uint32_t RunnerCallInstruction(const char* path) {
++    std::FILE* const file = std::fopen(path, "rb");
++    if (!file) {
++        return 0;
++    }
++    std::vector<std::uint8_t> bytes;
++    std::uint8_t part[4096];
++    for (std::size_t got; (got = std::fread(part, 1, sizeof(part), file)) != 0;) {
++        bytes.insert(bytes.end(), part, part + got);
++    }
++    std::fclose(file);
++    Elf32_Ehdr header;
++    if (bytes.size() < sizeof(header)) {
++        return 0;
++    }
++    std::memcpy(&header, bytes.data(), sizeof(header));
++    for (std::size_t i = 0; i < header.e_phnum; i++) {
++        Elf32_Phdr segment;
++        const std::size_t at = header.e_phoff + i * sizeof(segment);
++        if (at + sizeof(segment) > bytes.size()) {
++            return 0;
++        }
++        std::memcpy(&segment, bytes.data() + at, sizeof(segment));
++        if (segment.p_type != PT_LOAD || !(segment.p_flags & PF_X)) {
++            continue;
++        }
++        for (std::uint32_t offset = 0; offset + 4 <= segment.p_filesz; offset += 4) {
++            std::uint32_t word = 0;
++            if (segment.p_offset + offset + 4 > bytes.size()) {
++                break;
++            }
++            std::memcpy(&word, bytes.data() + segment.p_offset + offset, 4);
++            if (word == 0xEF000000u) {
++                return segment.p_vaddr + offset;
++            }
++        }
++    }
++    return 0;
++}
++
+ } // namespace
+ 
+ int main(int argc, char** argv) {
+@@ -142,6 +187,8 @@ int main(int argc, char** argv) {
+                 0xEEF13A10,   // vmrs r3, fpscr
+                 0xEF000018,   // svc 0x18
+                 0xEAFFFFFA}); // b .-16
++    put(0xC00, {0xE3A07014,   // mov r7, #20   (the host's getpid: not a call the runner makes)
++                0xE12FFF14}); // bx r4         (to a `svc #0` of the runner's own code)
+     put(0x600, {0xEF000037,   // svc 0x37
+                 0xE3A01902,   // mov r1, #0x8000
+                 0xE38114FF,   // orr r1, r1, #0xFF000000
+@@ -909,6 +956,29 @@ int main(int argc, char** argv) {
+     Show(s, c);
+     Check(s.reason == NCE_STOP_FAULT && s.arg == 0x00200000, "store into the unmapped page");
+ 
++    std::printf("a host call from the runner's own code (last: it ends the runner):\n");
++    {
++        // The program runs as the host's own instructions, so it can jump into the runner's code
++        // with registers of its choice, and that code has the instruction for a call to the
++        // host's kernel. Made from there, only the runner's own calls go through: any other ends
++        // the runner, and nothing was called.
++        const std::uint32_t call = RunnerCallInstruction(argv[1]);
++        std::printf("  the runner has the instruction at %08X\n", call);
++        Check(call != 0, "the runner's code has the instruction");
++        if (call != 0) {
++            c.regs[4] = call;
++            c.regs[15] = 0x00100C00;
++            c.cpsr = 0x10;
++            s = host->Run(0, 5'000'000);
++            const std::string message = host->Message();
++            std::printf("  the runner %s, its last words: %s\n", s.dead ? "ended" : "goes on",
++                        message.empty() ? "(none)" : message.c_str());
++            Check(s.dead, "the runner ends at a call that is not its own");
++            Check(message.find("does not make, 0x00000014") != std::string::npos,
++                  "and says which call it was");
++        }
++    }
++
+     std::printf("%s (%d failed)\n", failures ? "FAILED" : "ALL OK", failures);
+     host.reset();
+     return failures ? 1 : 0;

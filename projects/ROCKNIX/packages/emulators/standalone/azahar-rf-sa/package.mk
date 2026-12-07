@@ -36,15 +36,37 @@ PKG_CMAKE_OPTS_TARGET+=" -DENABLE_OPENGL=ON \
                          -DENABLE_VULKAN=ON \
                          -DUSE_DISCORD_PRESENCE=OFF"
 
+# First Linux trial: SM6115 only. All other builds stay unchanged.
+if [ "${DEVICE}:${TARGET_ARCH}" = "SM6115:aarch64" ]; then
+  PKG_CMAKE_OPTS_TARGET+=" -DENABLE_LINUX_ARM64_NCE=ON"
+fi
+
 pre_configure_target() {
   export CXXFLAGS="${CXXFLAGS} -fpch-preprocess"
   export CFLAGS="${CFLAGS} -Wno-error=incompatible-pointer-types"
+  if [ "${DEVICE}:${TARGET_ARCH}" = "SM6115:aarch64" ]; then
+    local armcc="${RF_NCE_ARM_CC:-/usr/bin/arm-linux-gnueabi-gcc}"
+    if [ ! -x "${armcc}" ]; then
+      echo "azahar-rf-sa: install host gcc-arm-linux-gnueabi or set RF_NCE_ARM_CC" >&2
+      return 1
+    fi
+    local nce="${PKG_BUILD}/src/core/arm/nce/runner"
+    "${armcc}" -march=armv7-a -marm -mfloat-abi=soft -O2 -ffreestanding -fno-builtin \
+      -fno-stack-protector -fno-pic -fno-pie -fomit-frame-pointer -nostdlib -static -no-pie \
+      -Wl,-Ttext-segment=0x70000000,-z,max-page-size=16384,--build-id=none,-e,_start \
+      -o "${PKG_BUILD}/rocknix-nce-runner" "${nce}/runner.c" "${nce}/runner_asm.S" \
+      "${nce}/linux_divzero.c" -lgcc
+  fi
 }
 
 makeinstall_target() {
   mkdir -p ${INSTALL}/usr/bin
     cp -a ${PKG_BUILD}/.${TARGET_NAME}/bin/Release/azahar ${INSTALL}/usr/bin/azahar-rf
     cp -a ${PKG_DIR}/scripts/start_azahar-rf.sh ${INSTALL}/usr/bin
+
+  if [ "${DEVICE}:${TARGET_ARCH}" = "SM6115:aarch64" ]; then
+    install -Dm755 "${PKG_BUILD}/rocknix-nce-runner" "${INSTALL}/usr/libexec/azahar-rf/nce-runner"
+  fi
 
   mkdir -p ${INSTALL}/usr/config/azahar-rf
     cp -a ${PKG_DIR}/config/common/* ${INSTALL}/usr/config/azahar-rf
