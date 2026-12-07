@@ -1,0 +1,69 @@
+diff --git a/src/common/profile_env.h b/src/common/profile_env.h
+new file mode 100644
+index 0000000..e0de885
+--- /dev/null
++++ b/src/common/profile_env.h
+@@ -0,0 +1,17 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++#pragma once
++
++#include <cstdlib>
++
++namespace Common {
++
++inline bool ResolveProfileBool(const char* env_name, bool configured) {
++    const char* value = std::getenv(env_name);
++    if (value && (value[0] == '0' || value[0] == '1') && value[1] == '\0') {
++        return value[0] == '1';
++    }
++    return configured;
++}
++
++} // namespace Common
+diff --git a/src/core/loader/ncch.cpp b/src/core/loader/ncch.cpp
+index 98534db..576596c 100644
+--- a/src/core/loader/ncch.cpp
++++ b/src/core/loader/ncch.cpp
+@@ -13,4 +13,5 @@
+ #include "common/literals.h"
+ #include "common/logging/log.h"
++#include "common/profile_env.h"
+ #include "common/settings.h"
+ #include "common/string_util.h"
+@@ -189,5 +190,6 @@ ResultStatus AppLoader_NCCH::LoadExec(std::shared_ptr<Kernel::Process>& process)
+         FileSys::FireEmblemProfiles::Apply(
+             program_id, overlay_ncch->exheader_header.codeset_info.text.address, code,
+-            Settings::values.fire_emblem_ghosting.GetValue());
++            Common::ResolveProfileBool("AZAHAR_RF_FIRE_EMBLEM_GHOSTING",
++                                       Settings::values.fire_emblem_ghosting.GetValue()));
+ 
+         // What this boot made of the game's code, for save states saved with other code (see
+diff --git a/src/video_core/gpu.cpp b/src/video_core/gpu.cpp
+index 5ddacf3..19dfc1d 100644
+--- a/src/video_core/gpu.cpp
++++ b/src/video_core/gpu.cpp
+@@ -17,4 +17,5 @@
+ #include "common/hitch_tracker.h"
+ #include "common/microprofile.h"
++#include "common/profile_env.h"
+ #include "common/settings.h"
+ #include "common/thread.h"
+@@ -1473,5 +1474,6 @@ void GPU::ApplyPerProgramSettings(u64 program_ID) {
+     WaitIdle();
+     skull_title_id = program_ID;
+-    skull_abyss_enabled = Settings::values.abyss_dialogue_timing.GetValue();
++    skull_abyss_enabled = Common::ResolveProfileBool(
++        "AZAHAR_RF_ABYSS_DIALOGUE_TIMING", Settings::values.abyss_dialogue_timing.GetValue());
+     auto hack = Common::Hacks::hack_manager.GetHack(
+         Common::Hacks::HackType::ACCURATE_MULTIPLICATION, program_ID);
+@@ -1491,6 +1493,7 @@ void GPU::ApplyPerProgramSettings(u64 program_ID) {
+     }
+     impl->rasterizer->SetAccurateMul(use_accurate_mul);
+-    impl->rasterizer->SetSkullProgramState(program_ID,
+-                                           Settings::values.loveplus_render_profile.GetValue());
++    const bool loveplus_profile = Common::ResolveProfileBool(
++        "AZAHAR_RF_LOVEPLUS_RENDER_PROFILE", Settings::values.loveplus_render_profile.GetValue());
++    impl->rasterizer->SetSkullProgramState(program_ID, loveplus_profile);
+     impl->pica.LoadWidePatch(program_ID);
+ }

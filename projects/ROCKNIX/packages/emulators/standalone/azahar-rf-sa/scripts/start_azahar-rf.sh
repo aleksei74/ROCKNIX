@@ -102,6 +102,18 @@ case "${BOTTOM_LCD_EFFECT}" in
   0|1|2|3|4|5|6) export AZAHAR_RF_SCREEN_BOTTOM_LCD_EFFECT="${BOTTOM_LCD_EFFECT}" ;;
 esac
 
+set_profile_override() {
+  local value
+  unset "$2"
+  value=$(get_setting "$1" "${PLATFORM}" "${GAME}")
+  case "${value}" in
+    0|1) export "$2=${value}" ;;
+  esac
+}
+set_profile_override fire_emblem_ghosting AZAHAR_RF_FIRE_EMBLEM_GHOSTING
+set_profile_override loveplus_render_profile AZAHAR_RF_LOVEPLUS_RENDER_PROFILE
+set_profile_override abyss_dialogue_timing AZAHAR_RF_ABYSS_DIALOGUE_TIMING
+
 # BEGIN AZAHAR_RF_LSFG
 for lsfg_variable in ${!LSFGVK_@}; do
   unset "${lsfg_variable}"
