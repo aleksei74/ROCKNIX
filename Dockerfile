@@ -22,7 +22,7 @@ RUN adduser --disabled-password --gecos '' docker \
 RUN apt-get update \
  && apt-get install -y \
     curl bash bc gcc-12 sed patch patchutils tar bzip2 gzip xz-utils zstd perl gawk gperf zip \
-      unzip diffutils lzop make file g++-12 xfonts-utils xsltproc default-jre-headless python3 \
+      unzip diffutils lzop make file g++-12 gcc-arm-linux-gnueabi xfonts-utils xsltproc default-jre-headless python3 \
       libc6-dev libncurses5-dev libjson-perl libxml-parser-perl libparse-yapp-perl rdfind \
       golang-1.23-go git openssh-client rsync upx-ucl \
       python-is-python3 python3 parted wget xxd automake xmlstarlet rsync \

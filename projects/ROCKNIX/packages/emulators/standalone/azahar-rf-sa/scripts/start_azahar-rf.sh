@@ -166,6 +166,13 @@ if [ "${LSFG_ENABLE}" = "1" ] && [ "${RENDERER:-2}" = "2" ] &&
 fi
 # END AZAHAR_RF_LSFG
 
+# Game-scoped, default off. RF checks runner startup and sandbox availability.
+unset ROCKNIX_AZAHAR_RF_NCE
+if [ "$(get_setting linux_nce "${PLATFORM}" "${GAME}")" = "1" ] &&
+   [ -x /usr/libexec/azahar-rf/nce-runner ]; then
+  export ROCKNIX_AZAHAR_RF_NCE=1
+fi
+
 unset AZAHAR_RF_SKIP_DUPLICATE_PRESENTS
 if [ "${RENDERER:-2}" = "2" ]; then
   if [ "${LSFGVK_ENV:-0}" = "1" ]; then
