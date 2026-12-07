@@ -1,0 +1,19 @@
+diff --git a/src/video_core/renderer_vulkan/renderer_vulkan.cpp b/src/video_core/renderer_vulkan/renderer_vulkan.cpp
+--- a/src/video_core/renderer_vulkan/renderer_vulkan.cpp
++++ b/src/video_core/renderer_vulkan/renderer_vulkan.cpp
+@@ -654,4 +654,13 @@
+ #endif
+-    if (!Settings::values.use_skip_duplicate_frames.GetValue() ||
+-        Core::PerfStats::game_frames_updated) {
++    static const int skip_duplicate_override = [] {
++        const char* value = std::getenv("AZAHAR_RF_SKIP_DUPLICATE_PRESENTS");
++        if (value && (value[0] == '0' || value[0] == '1') && value[1] == '\0') {
++            return value[0] - '0';
++        }
++        return -1;
++    }();
++    const bool skip_duplicate = skip_duplicate_override < 0
++                                    ? Settings::values.use_skip_duplicate_frames.GetValue()
++                                    : skip_duplicate_override != 0;
++    if (!skip_duplicate || Core::PerfStats::game_frames_updated) {
+         const bool direct = window.DrawsIntoSwapchain();

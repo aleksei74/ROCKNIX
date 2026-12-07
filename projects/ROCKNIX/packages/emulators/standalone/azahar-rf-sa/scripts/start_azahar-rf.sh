@@ -62,6 +62,13 @@ PLATFORM=$(echo "${2}"| sed "s#^/.*/##")
 CPU=$(get_setting cpu_speed "${PLATFORM}" "${GAME}")
 EMOUSE=$(get_setting emulate_mouse "${PLATFORM}" "${GAME}")
 RENDERER=$(get_setting graphics_backend "${PLATFORM}" "${GAME}")
+unset AZAHAR_RF_SKIP_DUPLICATE_PRESENTS
+if [ "${RENDERER:-2}" = "2" ] && [ "${LSFGVK_ENV:-0}" != "1" ]; then
+  case "$(get_setting skip_duplicate_presents "${PLATFORM}" "${GAME}")" in
+    0) export AZAHAR_RF_SKIP_DUPLICATE_PRESENTS=0 ;;
+    1) export AZAHAR_RF_SKIP_DUPLICATE_PRESENTS=1 ;;
+  esac
+fi
 RES=$(get_setting resolution_scale "${PLATFORM}" "${GAME}")
 INTEGER_SCALING=$(get_setting integer_scaling "${PLATFORM}" "${GAME}")
 ROTATE=$(get_setting rotate_screen "${PLATFORM}" "${GAME}")
