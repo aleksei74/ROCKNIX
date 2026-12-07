@@ -24,23 +24,32 @@ function gpu_profiling() {
 
 function rocknix_apply_vulkan_driver() {
   local emulator="$1" platform="$2" game="$3"
-  local dir="/usr/share/armsx2-sa/turnip"
+  local dir name
   [ "${HW_ARCH}" = "aarch64" ] || return 0
-  [ -r "${dir}/emulators" ] || return 0
-  grep -Fxq -- "${emulator}" "${dir}/emulators" || return 0
+  grep -Fxq -- "${emulator}" /usr/share/armsx2-sa/turnip/emulators 2>/dev/null ||
+    grep -Fxq -- "${emulator}" /usr/share/turnip/rocknix-bones/emulators 2>/dev/null || return 0
 
   case "$(get_setting vulkan_driver "${platform}" "${game}")" in
     armsx2)
-      if [ -r "${dir}/freedreno_icd.aarch64.json" ] && [ -s "${dir}/libvulkan_freedreno.so" ]; then
-        export VK_DRIVER_FILES="${dir}/freedreno_icd.aarch64.json"
-        export VK_ICD_FILENAMES="${VK_DRIVER_FILES}"
-      else
-        echo "ARMSX2 Turnip unavailable; using system Mesa" >&2
-        unset VK_DRIVER_FILES VK_ICD_FILENAMES
-      fi
+      dir="/usr/share/armsx2-sa/turnip"
+      name="ARMSX2 Turnip"
+      ;;
+    rocknix-bones)
+      dir="/usr/share/turnip/rocknix-bones"
+      name="ROCKNIX Mesa"
       ;;
     *)
       unset VK_DRIVER_FILES VK_ICD_FILENAMES
+      return 0
       ;;
   esac
+
+  if [ -r "${dir}/emulators" ] && grep -Fxq -- "${emulator}" "${dir}/emulators" &&
+     [ -r "${dir}/freedreno_icd.aarch64.json" ] && [ -s "${dir}/libvulkan_freedreno.so" ]; then
+    export VK_DRIVER_FILES="${dir}/freedreno_icd.aarch64.json"
+    export VK_ICD_FILENAMES="${VK_DRIVER_FILES}"
+  else
+    echo "${name} unavailable for ${emulator}; using system Mesa" >&2
+    unset VK_DRIVER_FILES VK_ICD_FILENAMES
+  fi
 }

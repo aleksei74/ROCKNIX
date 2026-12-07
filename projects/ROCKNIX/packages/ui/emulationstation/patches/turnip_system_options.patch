@@ -8,7 +8,7 @@
  #include "utils/Platform.h"
  #include "utils/FileSystemUtil.h"
  
-@@ -3292,10 +3293,48 @@
+@@ -3292,10 +3293,54 @@
  	});
  }
  
@@ -18,47 +18,53 @@
  	GuiSettings* guiSystemOptions = new GuiSettings(mWindow, _("SYSTEM OPTIONS").c_str());
  	bool cfound = false;
 +
-+	const std::string turnipDir = "/usr/share/armsx2-sa/turnip/";
-+	if (Utils::FileSystem::exists(turnipDir + "freedreno_icd.aarch64.json") &&
-+		Utils::FileSystem::exists(turnipDir + "libvulkan_freedreno.so"))
-+	{
-+		std::ifstream supportedFile(turnipDir + "emulators");
++	const auto emulators = systemData->getEmulators();
++	auto supportsTurnip = [&emulators](const std::string& dir) {
++		if (!Utils::FileSystem::exists(dir + "freedreno_icd.aarch64.json") ||
++			!Utils::FileSystem::exists(dir + "libvulkan_freedreno.so"))
++			return false;
++
++		std::ifstream supportedFile(dir + "emulators");
 +		std::set<std::string> supported;
 +		std::string emulator;
 +		while (supportedFile >> emulator)
 +			supported.insert(emulator);
-+
-+		auto emulators = systemData->getEmulators();
-+		if (std::any_of(emulators.begin(), emulators.end(), [&supported](const EmulatorData& emul) {
++		return std::any_of(emulators.begin(), emulators.end(), [&supported](const EmulatorData& emul) {
 +			return supported.count(emul.name) != 0;
-+		}))
-+		{
-+			auto conf = SystemConf::getInstance();
-+			std::string selected = conf->get(configName + ".vulkan_driver");
-+			if (selected.empty() && configName != systemData->getName())
-+				selected = conf->get(systemData->getName() + ".vulkan_driver");
-+			if (selected.empty())
-+				selected = conf->get("system.vulkan_driver");
-+			if (selected.empty())
-+				selected = conf->get("vulkan_driver");
-+			if (selected.empty())
-+				selected = conf->get("global.vulkan_driver");
++		});
++	};
++	const bool armsx2 = supportsTurnip("/usr/share/armsx2-sa/turnip/");
++	const bool rocknix = supportsTurnip("/usr/share/turnip/rocknix-bones/");
++	if (armsx2 || rocknix)
++	{
++		auto conf = SystemConf::getInstance();
++		std::string selected = conf->get(configName + ".vulkan_driver");
++		if (selected.empty() && configName != systemData->getName())
++			selected = conf->get(systemData->getName() + ".vulkan_driver");
++		if (selected.empty())
++			selected = conf->get("system.vulkan_driver");
++		if (selected.empty())
++			selected = conf->get("vulkan_driver");
++		if (selected.empty())
++			selected = conf->get("global.vulkan_driver");
 +
-+			auto driver = std::make_shared<OptionListComponent<std::string>>(mWindow, _("VULKAN DRIVER"), false);
-+			driver->add(_("SYSTEM MESA"), "system", selected != "armsx2");
++		auto driver = std::make_shared<OptionListComponent<std::string>>(mWindow, _("VULKAN DRIVER"), false);
++		driver->add(_("SYSTEM MESA"), "system", !(armsx2 && selected == "armsx2") && !(rocknix && selected == "rocknix-bones"));
++		if (armsx2)
 +			driver->add("ARMSX2 Turnip", "armsx2", selected == "armsx2");
-+			guiSystemOptions->addWithLabel(_("VULKAN DRIVER"), driver);
-+			guiSystemOptions->addSaveFunc([driver, configName] {
-+				if (driver->changed())
-+					SystemConf::getInstance()->set(configName + ".vulkan_driver", driver->getSelected());
-+			});
-+		}
++		if (rocknix)
++			driver->add("ROCKNIX Mesa (UBWC)", "rocknix-bones", selected == "rocknix-bones");
++		guiSystemOptions->addWithLabel(_("VULKAN DRIVER"), driver);
++		guiSystemOptions->addSaveFunc([driver, configName] {
++			if (driver->changed())
++				SystemConf::getInstance()->set(configName + ".vulkan_driver", driver->getSelected());
++		});
 +	}
 +
  
  #if defined(S922X) || defined(RK3588) || defined(RK3399)|| defined(RK3576)|| defined(SM4450) || defined(SM6115) || defined(SM8250) || defined(SM8550) || defined(SM8650)
  	// Core chooser
-@@ -6333,7 +6372,7 @@
+@@ -6333,7 +6378,7 @@
  	}
  
  	// System settings
