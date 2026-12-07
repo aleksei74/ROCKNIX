@@ -407,3 +407,16 @@ index eda6dbf2e..a8767a772 100644
      std::printf("%s (%d failed)\n", failures ? "FAILED" : "ALL OK", failures);
      host.reset();
      return failures ? 1 : 0;
+
+--- a/src/core/memory.cpp
++++ b/src/core/memory.cpp
+@@ -107,6 +107,9 @@
+ bool WantsHostMmu() {
+ #if defined(__ANDROID__) && defined(__aarch64__)
+     return (Common::TraceMarkers::Experiments2() & Common::TraceMarkers::LegacyMemoryAccess) == 0;
++#elif defined(__linux__) && defined(__aarch64__) && defined(CITRA_NCE)
++    // The opt-in Linux NCE runner requires an fd-backed guest memory view.
++    return Core::NCE::NativeExecutionWanted();
+ #else
+     return false;
+ #endif
