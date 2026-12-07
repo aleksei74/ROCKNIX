@@ -1,0 +1,1068 @@
+diff --git a/CMakeModules/GenerateSettingKeys.cmake b/CMakeModules/GenerateSettingKeys.cmake
+index c4a49521b..287f3649a 100644
+--- a/CMakeModules/GenerateSettingKeys.cmake
++++ b/CMakeModules/GenerateSettingKeys.cmake
+@@ -118,6 +118,7 @@ foreach(KEY IN ITEMS
+     "pp_shader_name"
+     "anaglyph_shader_name"
+     "shader_preset"
++    "shader_preset_bottom"
+     "dump_textures"
+     "custom_textures"
+     "preload_textures"
+diff --git a/src/citra_qt/configuration/config.cpp b/src/citra_qt/configuration/config.cpp
+index 8580f1762..6761b9e41 100644
+--- a/src/citra_qt/configuration/config.cpp
++++ b/src/citra_qt/configuration/config.cpp
+@@ -560,6 +560,7 @@ void QtConfig::ReadLayoutValues() {
+     ReadGlobalSetting(Settings::values.pp_shader_name);
+     ReadGlobalSetting(Settings::values.anaglyph_shader_name);
+     ReadGlobalSetting(Settings::values.shader_preset);
++    ReadGlobalSetting(Settings::values.shader_preset_bottom);
+     ReadGlobalSetting(Settings::values.layout_option);
+     ReadGlobalSetting(Settings::values.swap_screen);
+     ReadGlobalSetting(Settings::values.upright_screen);
+@@ -737,6 +738,7 @@ void QtConfig::ReadRendererValues() {
+     ReadGlobalSetting(Settings::values.use_skip_duplicate_frames);
+     ReadGlobalSetting(Settings::values.use_display_refresh_rate_detection);
+     ReadGlobalSetting(Settings::values.resolution_factor);
++    ReadGlobalSetting(Settings::values.bottom_resolution_factor);
+     ReadGlobalSetting(Settings::values.dynamic_resolution);
+     ReadGlobalSetting(Settings::values.antialiasing);
+     ReadGlobalSetting(Settings::values.use_integer_scaling);
+@@ -1166,6 +1168,7 @@ void QtConfig::SaveLayoutValues() {
+     WriteGlobalSetting(Settings::values.pp_shader_name);
+     WriteGlobalSetting(Settings::values.anaglyph_shader_name);
+     WriteGlobalSetting(Settings::values.shader_preset);
++    WriteGlobalSetting(Settings::values.shader_preset_bottom);
+     WriteGlobalSetting(Settings::values.layout_option);
+     WriteGlobalSetting(Settings::values.swap_screen);
+     WriteGlobalSetting(Settings::values.upright_screen);
+@@ -1304,6 +1307,7 @@ void QtConfig::SaveRendererValues() {
+     WriteGlobalSetting(Settings::values.use_skip_duplicate_frames);
+     WriteGlobalSetting(Settings::values.use_display_refresh_rate_detection);
+     WriteGlobalSetting(Settings::values.resolution_factor);
++    WriteGlobalSetting(Settings::values.bottom_resolution_factor);
+     WriteGlobalSetting(Settings::values.dynamic_resolution);
+     WriteGlobalSetting(Settings::values.antialiasing);
+     WriteGlobalSetting(Settings::values.use_integer_scaling);
+diff --git a/src/citra_qt/configuration/configure_enhancements.cpp b/src/citra_qt/configuration/configure_enhancements.cpp
+index 0cd40e4a6..f8b4a2e2c 100644
+--- a/src/citra_qt/configuration/configure_enhancements.cpp
++++ b/src/citra_qt/configuration/configure_enhancements.cpp
+@@ -49,6 +49,20 @@ int IndexOfResolutionFactor(float factor) {
+     return static_cast<int>(steps / 25) - PRESET_STEPS + 1;
+ }
+ 
++int IndexOfBottomResolutionFactor(float factor) {
++    if (factor == 0.f) {
++        return 0;
++    }
++    if (!std::isfinite(factor) || factor < 1.f || factor > 18.f) {
++        return USE_CUSTOM_INDEX;
++    }
++    const u32 steps = Common::ResolutionScale::Closest(factor).Steps();
++    if (steps % 25 != 0) {
++        return USE_CUSTOM_INDEX;
++    }
++    return static_cast<int>(steps / 25) - PRESET_STEPS + 1;
++}
++
+ } // Anonymous namespace
+ 
+ ConfigureEnhancements::ConfigureEnhancements(QWidget* parent)
+@@ -58,6 +72,10 @@ ConfigureEnhancements::ConfigureEnhancements(QWidget* parent)
+         ui->resolution_factor_combobox->addItem(ResolutionName(index));
+     }
+     ui->resolution_factor_combobox->addItem(tr("Custom Resolution"));
++    for (int index = 0; index < NUM_RESOLUTION_FACTORS; index++) {
++        ui->bottom_resolution_factor_combobox->addItem(BottomResolutionName(index));
++    }
++    ui->bottom_resolution_factor_combobox->addItem(tr("Custom Resolution"));
+ 
+     SetupPerGameUI();
+     SetConfiguration();
+@@ -65,6 +83,7 @@ ConfigureEnhancements::ConfigureEnhancements(QWidget* parent)
+     const auto graphics_api = Settings::GetWorkingGraphicsAPI();
+     const bool hardware_graphics = graphics_api != Settings::GraphicsAPI::Software;
+     ui->resolution_factor_combobox->setEnabled(hardware_graphics);
++    ui->bottom_resolution_factor_combobox->setEnabled(graphics_api == Settings::GraphicsAPI::Vulkan);
+     ui->antialiasing_combobox->setEnabled(hardware_graphics);
+     const bool vulkan = graphics_api == Settings::GraphicsAPI::Vulkan;
+     ui->screen_top_lcd_effect_combobox->setEnabled(vulkan);
+@@ -101,8 +120,8 @@ ConfigureEnhancements::ConfigureEnhancements(QWidget* parent)
+                 const QString input = QInputDialog::getText(
+                     this, tr("Custom Resolution"), tr("Resolution factor (0.25 to 18.00):"),
+                     QLineEdit::Normal, QString::number(current, 'g', 9), &parsed);
+-                float selected = 0.f;
+-                const bool parsed_float = input.toFloat(&selected);
++                bool parsed_float = false;
++                const float selected = input.toFloat(&parsed_float);
+                 const bool valid = parsed && parsed_float && std::isfinite(selected) &&
+                                    selected >= 0.25f && selected <= 18.f;
+                 if (!valid) {
+@@ -126,6 +145,46 @@ ConfigureEnhancements::ConfigureEnhancements(QWidget* parent)
+                 has_custom_resolution_factor = true;
+             });
+ 
++    connect(ui->bottom_resolution_factor_combobox, qOverload<int>(&QComboBox::activated), this,
++            [this](int index) {
++                const int offset = Settings::IsConfiguringGlobal()
++                                       ? 0
++                                       : ConfigurationShared::USE_GLOBAL_OFFSET;
++                if (index - offset != USE_CUSTOM_INDEX) {
++                    return;
++                }
++
++                const float current = Settings::values.bottom_resolution_factor.GetValue();
++                bool parsed = false;
++                const QString input = QInputDialog::getText(
++                    this, tr("Custom Bottom Resolution"),
++                    tr("Resolution factor (1.00 to 18.00):"), QLineEdit::Normal,
++                    QString::number(current, 'g', 9), &parsed);
++                bool parsed_float = false;
++                const float selected = input.toFloat(&parsed_float);
++                const bool valid = parsed && parsed_float && std::isfinite(selected) &&
++                                   selected >= 1.f && selected <= 18.f;
++                if (!valid) {
++                    if (parsed) {
++                        QMessageBox::warning(this, tr("Custom Bottom Resolution"),
++                                             tr("Enter a finite resolution factor from 1.00 "
++                                                "through 18.00."));
++                    }
++                    const auto& setting = Settings::values.bottom_resolution_factor;
++                    const int configured = IndexOfBottomResolutionFactor(setting.GetValue());
++                    if (Settings::IsConfiguringGlobal()) {
++                        ui->bottom_resolution_factor_combobox->setCurrentIndex(configured);
++                    } else {
++                        ui->bottom_resolution_factor_combobox->setCurrentIndex(
++                            setting.UsingGlobal() ? ConfigurationShared::USE_GLOBAL_INDEX
++                                                  : configured + offset);
++                    }
++                    return;
++                }
++                custom_bottom_resolution_factor = selected;
++                has_custom_bottom_resolution_factor = true;
++            });
++
+     ui->toggle_preload_textures->setEnabled(ui->toggle_custom_textures->isChecked());
+     ui->toggle_async_custom_loading->setEnabled(ui->toggle_custom_textures->isChecked());
+     connect(ui->toggle_custom_textures, &QCheckBox::toggled, this, [this] {
+@@ -147,6 +206,13 @@ void ConfigureEnhancements::SetConfiguration() {
+             resolution_factor.UsingGlobal()
+                 ? ConfigurationShared::USE_GLOBAL_INDEX
+                 : resolution_index + ConfigurationShared::USE_GLOBAL_OFFSET);
++        const auto& bottom_resolution_factor = Settings::values.bottom_resolution_factor;
++        const int bottom_resolution_index =
++            IndexOfBottomResolutionFactor(bottom_resolution_factor.GetValue());
++        ui->bottom_resolution_factor_combobox->setCurrentIndex(
++            bottom_resolution_factor.UsingGlobal()
++                ? ConfigurationShared::USE_GLOBAL_INDEX
++                : bottom_resolution_index + ConfigurationShared::USE_GLOBAL_OFFSET);
+         ConfigurationShared::SetPerGameSetting(ui->antialiasing_combobox,
+                                                &Settings::values.antialiasing);
+         ConfigurationShared::SetPerGameSetting(ui->texture_filter_combobox,
+@@ -160,6 +226,8 @@ void ConfigureEnhancements::SetConfiguration() {
+     } else {
+         ui->resolution_factor_combobox->setCurrentIndex(
+             IndexOfResolutionFactor(Settings::values.resolution_factor.GetValue()));
++        ui->bottom_resolution_factor_combobox->setCurrentIndex(
++            IndexOfBottomResolutionFactor(Settings::values.bottom_resolution_factor.GetValue()));
+         ui->antialiasing_combobox->setCurrentIndex(
+             static_cast<int>(Settings::values.antialiasing.GetValue()));
+         ui->texture_filter_combobox->setCurrentIndex(
+@@ -235,6 +303,17 @@ QString ConfigureEnhancements::ResolutionName(int index) const {
+     return tr("%1x Native (%2x%3)").arg(factor).arg(400.f * factor).arg(240.f * factor);
+ }
+ 
++QString ConfigureEnhancements::BottomResolutionName(int index) const {
++    const float factor = ResolutionFactorAt(index);
++    if (factor == 0.f) {
++        return tr("Follow Top Screen");
++    }
++    if (factor == 1.f) {
++        return tr("Native (320x240)");
++    }
++    return tr("%1x Native (%2x%3)").arg(factor).arg(320.f * factor).arg(240.f * factor);
++}
++
+ void ConfigureEnhancements::RetranslateUI() {
+     ui->retranslateUi(this);
+     auto* const combobox = ui->resolution_factor_combobox;
+@@ -243,6 +322,14 @@ void ConfigureEnhancements::RetranslateUI() {
+         combobox->setItemText(first + index, ResolutionName(index));
+     }
+     combobox->setItemText(first + NUM_RESOLUTION_FACTORS, tr("Custom Resolution"));
++
++    auto* const bottom_combobox = ui->bottom_resolution_factor_combobox;
++    const int bottom_first = bottom_combobox->count() - NUM_RESOLUTION_FACTORS - 1;
++    for (int index = 0; index < NUM_RESOLUTION_FACTORS; index++) {
++        bottom_combobox->setItemText(bottom_first + index, BottomResolutionName(index));
++    }
++    bottom_combobox->setItemText(bottom_first + NUM_RESOLUTION_FACTORS,
++                                 tr("Custom Resolution"));
+ }
+ 
+ void ConfigureEnhancements::ApplyConfiguration() {
+@@ -256,6 +343,16 @@ void ConfigureEnhancements::ApplyConfiguration() {
+     ConfigurationShared::ApplyPerGameSetting(&Settings::values.resolution_factor,
+                                              ui->resolution_factor_combobox,
+                                              resolution_factor_at);
++    const auto bottom_resolution_factor_at = [this](int index) {
++        return index == USE_CUSTOM_INDEX
++                   ? (has_custom_bottom_resolution_factor
++                          ? custom_bottom_resolution_factor
++                          : Settings::values.bottom_resolution_factor.GetValue())
++                   : ResolutionFactorAt(index);
++    };
++    ConfigurationShared::ApplyPerGameSetting(&Settings::values.bottom_resolution_factor,
++                                             ui->bottom_resolution_factor_combobox,
++                                             bottom_resolution_factor_at);
+     ConfigurationShared::ApplyPerGameSetting(&Settings::values.antialiasing,
+                                              ui->antialiasing_combobox);
+     ConfigurationShared::ApplyPerGameSetting(&Settings::values.screen_top_lcd_effect,
+@@ -309,6 +406,8 @@ void ConfigureEnhancements::SetupPerGameUI() {
+     // Block the global settings if a game is currently running that overrides them
+     if (Settings::IsConfiguringGlobal()) {
+         ui->widget_resolution->setEnabled(Settings::values.resolution_factor.UsingGlobal());
++        ui->widget_bottom_resolution->setEnabled(
++            Settings::values.bottom_resolution_factor.UsingGlobal());
+         ui->widget_antialiasing->setEnabled(Settings::values.antialiasing.UsingGlobal());
+         ui->widget_texture_filter->setEnabled(Settings::values.texture_filter.UsingGlobal());
+         ui->widget_top_lcd_effect->setEnabled(
+@@ -368,6 +467,9 @@ void ConfigureEnhancements::SetupPerGameUI() {
+     ConfigurationShared::SetColoredComboBox(
+         ui->resolution_factor_combobox, ui->widget_resolution,
+         IndexOfResolutionFactor(Settings::values.resolution_factor.GetValue(true)));
++    ConfigurationShared::SetColoredComboBox(
++        ui->bottom_resolution_factor_combobox, ui->widget_bottom_resolution,
++        IndexOfBottomResolutionFactor(Settings::values.bottom_resolution_factor.GetValue(true)));
+ 
+     ConfigurationShared::SetColoredComboBox(
+         ui->antialiasing_combobox, ui->widget_antialiasing,
+diff --git a/src/citra_qt/configuration/configure_enhancements.h b/src/citra_qt/configuration/configure_enhancements.h
+index b373088ed..b4db36237 100644
+--- a/src/citra_qt/configuration/configure_enhancements.h
++++ b/src/citra_qt/configuration/configure_enhancements.h
+@@ -38,6 +38,8 @@ private:
+     void updateTextureFilter(int index);
+     /// What the resolution factor at that place of the list is called
+     QString ResolutionName(int index) const;
++    /// What the bottom screen's resolution factor at that place of the list is called
++    QString BottomResolutionName(int index) const;
+ 
+     std::unique_ptr<Ui::ConfigureEnhancements> ui;
+     ConfigurationShared::CheckState linear_filter;
+@@ -52,5 +54,7 @@ private:
+     ConfigurationShared::CheckState disable_right_eye_render;
+     float custom_resolution_factor = 1.f;
+     bool has_custom_resolution_factor = false;
++    float custom_bottom_resolution_factor = 1.f;
++    bool has_custom_bottom_resolution_factor = false;
+     QColor bg_color;
+ };
+diff --git a/src/citra_qt/configuration/configure_enhancements.ui b/src/citra_qt/configuration/configure_enhancements.ui
+index c1273fb28..9f8051029 100644
+--- a/src/citra_qt/configuration/configure_enhancements.ui
++++ b/src/citra_qt/configuration/configure_enhancements.ui
+@@ -51,6 +51,38 @@
+         </layout>
+        </widget>
+       </item>
++      <item>
++       <widget class="QWidget" name="widget_bottom_resolution" native="true">
++        <layout class="QHBoxLayout" name="horizontalLayout_bottom_resolution">
++         <property name="leftMargin">
++          <number>0</number>
++         </property>
++         <property name="topMargin">
++          <number>0</number>
++         </property>
++         <property name="rightMargin">
++          <number>0</number>
++         </property>
++         <property name="bottomMargin">
++          <number>0</number>
++         </property>
++         <item>
++          <widget class="QLabel" name="bottom_resolution_label">
++           <property name="text">
++            <string>Bottom Internal Resolution</string>
++           </property>
++          </widget>
++         </item>
++         <item>
++          <widget class="QComboBox" name="bottom_resolution_factor_combobox">
++           <property name="toolTip">
++            <string>Internal resolution for the bottom screen. Follow Top Screen uses the top screen's resolution factor.</string>
++           </property>
++          </widget>
++         </item>
++        </layout>
++       </widget>
++      </item>
+       <item>
+        <widget class="QWidget" name="widget_antialiasing" native="true">
+         <layout class="QHBoxLayout" name="horizontalLayout">
+@@ -496,6 +528,7 @@
+  </widget>
+  <tabstops>
+   <tabstop>resolution_factor_combobox</tabstop>
++  <tabstop>bottom_resolution_factor_combobox</tabstop>
+   <tabstop>toggle_linear_filter</tabstop>
+   <tabstop>screen_top_lcd_effect_combobox</tabstop>
+   <tabstop>screen_bottom_lcd_effect_combobox</tabstop>
+diff --git a/src/common/settings.cpp b/src/common/settings.cpp
+index 34f21c5a9..291cb40ad 100644
+--- a/src/common/settings.cpp
++++ b/src/common/settings.cpp
+@@ -115,6 +115,7 @@ void LogSettings() {
+                 values.use_limit_frames_ahead_of_gpu.GetValue());
+     log_setting("Renderer_PostProcessingShader", values.pp_shader_name.GetValue());
+     log_setting("Renderer_ShaderPreset", values.shader_preset.GetValue());
++    log_setting("Renderer_ShaderPresetBottom", values.shader_preset_bottom.GetValue());
+     log_setting("Renderer_FilterMode", values.filter_mode.GetValue());
+     log_setting("Renderer_ScreenUpscaling", values.screen_upscaling.GetValue());
+     log_setting("Renderer_ScreenTopLcdEffect", values.screen_top_lcd_effect.GetValue());
+@@ -280,6 +281,7 @@ void RestoreGlobalState(bool is_powered_on) {
+     values.pp_shader_name.SetGlobal(true);
+     values.anaglyph_shader_name.SetGlobal(true);
+     values.shader_preset.SetGlobal(true);
++    values.shader_preset_bottom.SetGlobal(true);
+     values.dump_textures.SetGlobal(true);
+     values.custom_textures.SetGlobal(true);
+     values.preload_textures.SetGlobal(true);
+diff --git a/src/common/settings.h b/src/common/settings.h
+index da8eafc0b..2346922cf 100644
+--- a/src/common/settings.h
++++ b/src/common/settings.h
+@@ -731,9 +731,11 @@ struct Values {
+     SwitchableSetting<std::string> pp_shader_name{"None (builtin)", Keys::pp_shader_name};
+     SwitchableSetting<std::string> anaglyph_shader_name{"Dubois (builtin)",
+                                                         Keys::anaglyph_shader_name};
+-    /// A RetroArch shader preset (.slangp) the screens are drawn with, as a path in the folder
+-    /// of libretro's shader pack (VideoCore::GetShaderPresetFolder); none where empty. Vulkan only.
++    /// RetroArch shader presets (.slangp or .slang) the screens are drawn with, as paths in the
++    /// folder of libretro's shader pack (VideoCore::GetShaderPresetFolder); either is disabled
++    /// where empty. Vulkan only.
+     SwitchableSetting<std::string> shader_preset{"", Keys::shader_preset};
++    SwitchableSetting<std::string> shader_preset_bottom{"", Keys::shader_preset_bottom};
+ 
+     SwitchableSetting<bool> dump_textures{false, Keys::dump_textures};
+     SwitchableSetting<bool> custom_textures{false, Keys::custom_textures};
+diff --git a/src/tests/CMakeLists.txt b/src/tests/CMakeLists.txt
+index 301c80e06..e05f95ff7 100644
+--- a/src/tests/CMakeLists.txt
++++ b/src/tests/CMakeLists.txt
+@@ -18,6 +18,7 @@ add_executable(tests
+     video_core/pica_types.cpp
+     video_core/skull_profiles.cpp
+     video_core/shader.cpp
++    video_core/shader_preset_path.cpp
+     video_core/surface_scale.cpp
+     audio_core/merryhime_3ds_audio/merry_audio/merry_audio.cpp
+     audio_core/merryhime_3ds_audio/merry_audio/merry_audio.h
+diff --git a/src/tests/video_core/shader_preset_path.cpp b/src/tests/video_core/shader_preset_path.cpp
+new file mode 100644
+index 000000000..194569c32
+--- /dev/null
++++ b/src/tests/video_core/shader_preset_path.cpp
+@@ -0,0 +1,47 @@
++// Copyright 2026 Azahar Emulator Project
++// Licensed under GPLv3 or any later version
++// Refer to the LICENSE.txt file included.
++
++#include <catch2/catch_test_macros.hpp>
++#include <string>
++#include "video_core/shader_preset_path.h"
++
++TEST_CASE("Shader preset paths stay inside the preset folder", "[video_core][shader_preset]") {
++    CHECK_FALSE(VideoCore::ResolveShaderPresetPath("/shaders", "").has_value());
++    CHECK_FALSE(VideoCore::ResolveShaderPresetPath("", "basic.slangp").has_value());
++
++    CHECK(VideoCore::ResolveShaderPresetPath("/shaders", "basic.slangp") ==
++          "/shaders/basic.slangp");
++    CHECK(VideoCore::ResolveShaderPresetPath("/shaders/", "basic.slangp") ==
++          "/shaders/basic.slangp");
++    CHECK(VideoCore::ResolveShaderPresetPath("/shaders", "nintendo/gameboy.slangp") ==
++          "/shaders/nintendo/gameboy.slangp");
++    CHECK(VideoCore::ResolveShaderPresetPath("/shaders", "nintendo\\gameboy.slangp") ==
++          "/shaders/nintendo/gameboy.slangp");
++    CHECK(VideoCore::ResolveShaderPresetPath("/shaders", "basic.SLANG") ==
++          "/shaders/basic.SLANG");
++    CHECK(VideoCore::ResolveShaderPresetPath("/shaders", "basic.SlangP") ==
++          "/shaders/basic.SlangP");
++}
++
++TEST_CASE("Shader preset paths reject absolute or unsafe values",
++          "[video_core][shader_preset]") {
++    CHECK_FALSE(VideoCore::ResolveShaderPresetPath("/shaders", "/tmp/basic.slangp").has_value());
++    CHECK_FALSE(VideoCore::ResolveShaderPresetPath("/shaders", "\\tmp\\basic.slangp").has_value());
++    CHECK_FALSE(VideoCore::ResolveShaderPresetPath("/shaders", "C:\\basic.slangp").has_value());
++    CHECK_FALSE(VideoCore::ResolveShaderPresetPath("/shaders", "..\\basic.slangp").has_value());
++    CHECK_FALSE(VideoCore::ResolveShaderPresetPath("/shaders", "one/../basic.slangp").has_value());
++    CHECK_FALSE(VideoCore::ResolveShaderPresetPath("/shaders", "./basic.slangp").has_value());
++    CHECK_FALSE(VideoCore::ResolveShaderPresetPath("/shaders", "one//basic.slangp").has_value());
++    CHECK_FALSE(VideoCore::ResolveShaderPresetPath("/shaders", "one/./basic.slangp").has_value());
++    CHECK_FALSE(VideoCore::ResolveShaderPresetPath("/shaders", "basic.slangp/").has_value());
++    const std::string with_nul{"basic.slangp\0hidden", 20};
++    CHECK_FALSE(VideoCore::ResolveShaderPresetPath("/shaders", with_nul).has_value());
++}
++
++TEST_CASE("Shader preset paths require a supported file extension",
++          "[video_core][shader_preset]") {
++    CHECK_FALSE(VideoCore::ResolveShaderPresetPath("/shaders", "basic").has_value());
++    CHECK_FALSE(VideoCore::ResolveShaderPresetPath("/shaders", "basic.glsl").has_value());
++    CHECK_FALSE(VideoCore::ResolveShaderPresetPath("/shaders", "basic.slangp.txt").has_value());
++}
+diff --git a/src/tests/video_core/skull_profiles.cpp b/src/tests/video_core/skull_profiles.cpp
+index e874a1042..2d0f58a0d 100644
+--- a/src/tests/video_core/skull_profiles.cpp
++++ b/src/tests/video_core/skull_profiles.cpp
+@@ -55,37 +55,39 @@ void CheckScale(const std::optional<ResolutionScale>& scale, u32 steps) {
+ 
+ } // namespace
+ 
+-TEST_CASE("LovePlus scale conversion accepts only exact quarter-step results",
++TEST_CASE("LovePlus scale conversion rounds intermediate scales to hundredths",
+           "[video_core][skull_profiles]") {
+-    CheckScale(LovePlusScale(ResolutionScale::FromSteps(4)), 6);
+-    CheckScale(LovePlusScale(ResolutionScale::FromSteps(6)), 9);
+-    CheckScale(LovePlusScale(ResolutionScale::FromSteps(8)), 12);
+-    CHECK_FALSE(LovePlusScale(ResolutionScale::FromSteps(5)));
++    CheckScale(LovePlusScale(ResolutionScale::FromSteps(100)), 150);
++    CheckScale(LovePlusScale(ResolutionScale::FromSteps(150)), 225);
++    CheckScale(LovePlusScale(ResolutionScale::FromSteps(200)), 300);
++    CheckScale(LovePlusScale(ResolutionScale::FromSteps(125)), 188);
++    CheckScale(LovePlusScale(ResolutionScale::FromSteps(25)), 38);
++    CheckScale(LovePlusScale(ResolutionScale::FromSteps(1800)), 2700);
+     CHECK_FALSE(LovePlusScale(ResolutionScale::FromSteps(0)));
+-    CHECK_FALSE(LovePlusScale(ResolutionScale::FromSteps(3)));
+-    CHECK_FALSE(LovePlusScale(ResolutionScale::FromSteps(73)));
++    CHECK_FALSE(LovePlusScale(ResolutionScale::FromSteps(24)));
++    CHECK_FALSE(LovePlusScale(ResolutionScale::FromSteps(1801)));
+ }
+ 
+ TEST_CASE("LovePlus texture conversion uses cache scale for both addresses",
+           "[video_core][skull_profiles]") {
+     auto params = ColorParams();
+-    CheckAdjustment(LovePlusTexture(LOVE_PLUS_ID, true, params, ResolutionScale::FromSteps(4)), 6);
++    CheckAdjustment(LovePlusTexture(LOVE_PLUS_ID, true, params, ResolutionScale::FromSteps(100)), 150);
+     params.addr = SECOND_TEXTURE_ADDRESS;
+-    CheckAdjustment(LovePlusTexture(LOVE_PLUS_ID, true, params, ResolutionScale::FromSteps(6)), 9);
++    CheckAdjustment(LovePlusTexture(LOVE_PLUS_ID, true, params, ResolutionScale::FromSteps(150)), 225);
+ 
+-    CHECK_FALSE(LovePlusTexture(LOVE_PLUS_ID, false, params, ResolutionScale::FromSteps(4)));
+-    CHECK_FALSE(LovePlusTexture(LOVE_PLUS_ID ^ 1, true, params, ResolutionScale::FromSteps(4)));
++    CHECK_FALSE(LovePlusTexture(LOVE_PLUS_ID, false, params, ResolutionScale::FromSteps(100)));
++    CHECK_FALSE(LovePlusTexture(LOVE_PLUS_ID ^ 1, true, params, ResolutionScale::FromSteps(100)));
+ 
+     auto wrong = params;
+     wrong.addr = COLOR_ADDRESS + 0x100;
+-    CHECK_FALSE(LovePlusTexture(LOVE_PLUS_ID, true, wrong, ResolutionScale::FromSteps(4)));
++    CHECK_FALSE(LovePlusTexture(LOVE_PLUS_ID, true, wrong, ResolutionScale::FromSteps(100)));
+     wrong = params;
+     wrong.width = 511;
+-    CHECK_FALSE(LovePlusTexture(LOVE_PLUS_ID, true, wrong, ResolutionScale::FromSteps(4)));
++    CHECK_FALSE(LovePlusTexture(LOVE_PLUS_ID, true, wrong, ResolutionScale::FromSteps(100)));
+     wrong = params;
+     wrong.height = 1023;
+-    CHECK_FALSE(LovePlusTexture(LOVE_PLUS_ID, true, wrong, ResolutionScale::FromSteps(4)));
+-    CHECK_FALSE(LovePlusTexture(LOVE_PLUS_ID, true, params, ResolutionScale::FromSteps(5)));
++    CHECK_FALSE(LovePlusTexture(LOVE_PLUS_ID, true, wrong, ResolutionScale::FromSteps(100)));
++    CHECK_FALSE(LovePlusTexture(LOVE_PLUS_ID, true, params, ResolutionScale::FromSteps(1801)));
+ }
+ 
+ TEST_CASE("LovePlus framebuffer requires the complete evidenced state",
+@@ -94,52 +96,52 @@ TEST_CASE("LovePlus framebuffer requires the complete evidenced state",
+     const auto depth = DepthParams();
+     CheckAdjustment(
+         LovePlusFramebuffer(LOVE_PLUS_ID, true, false, 1, color, depth, Viewport(384),
+-                            ResolutionScale::FromSteps(4)),
+-        6);
++                            ResolutionScale::FromSteps(100)),
++        150);
+     CheckAdjustment(
+         LovePlusFramebuffer(LOVE_PLUS_ID, true, false, 1, color, depth, Viewport(224),
+-                            ResolutionScale::FromSteps(6)),
+-        9);
++                            ResolutionScale::FromSteps(150)),
++        225);
+     CheckAdjustment(
+         LovePlusFramebuffer(LOVE_PLUS_ID, true, false, 1, color, depth, Viewport(224),
+-                            ResolutionScale::FromSteps(8)),
+-        12);
++                            ResolutionScale::FromSteps(200)),
++        300);
+ 
+     CHECK_FALSE(LovePlusFramebuffer(LOVE_PLUS_ID, false, false, 1, color, depth, Viewport(),
+-                                    ResolutionScale::FromSteps(4)));
++                                    ResolutionScale::FromSteps(100)));
+     CHECK_FALSE(LovePlusFramebuffer(LOVE_PLUS_ID ^ 1, true, false, 1, color, depth, Viewport(),
+-                                    ResolutionScale::FromSteps(4)));
++                                    ResolutionScale::FromSteps(100)));
+     CHECK_FALSE(LovePlusFramebuffer(LOVE_PLUS_ID, true, true, 1, color, depth, Viewport(),
+-                                    ResolutionScale::FromSteps(4)));
++                                    ResolutionScale::FromSteps(100)));
+     CHECK_FALSE(LovePlusFramebuffer(LOVE_PLUS_ID, true, false, 2, color, depth, Viewport(),
+-                                    ResolutionScale::FromSteps(4)));
++                                    ResolutionScale::FromSteps(100)));
+     CHECK_FALSE(LovePlusFramebuffer(LOVE_PLUS_ID, true, false, 1, color, depth, Viewport(),
+-                                    ResolutionScale::FromSteps(5)));
++                                    ResolutionScale::FromSteps(1801)));
+ 
+     for (const auto& viewport :
+          {Common::Rectangle<u32>{31, 1024, 512, 384}, Common::Rectangle<u32>{32, 1023, 512, 384},
+           Common::Rectangle<u32>{32, 1024, 511, 384}, Common::Rectangle<u32>{32, 1024, 512, 383},
+           Common::Rectangle<u32>{32, 1024, 512, 385}, Common::Rectangle<u32>{32, 1024, 512, 225}}) {
+         CHECK_FALSE(LovePlusFramebuffer(LOVE_PLUS_ID, true, false, 1, color, depth, viewport,
+-                                        ResolutionScale::FromSteps(4)));
++                                        ResolutionScale::FromSteps(100)));
+     }
+ 
+     auto wrong_color = color;
+     wrong_color.addr = SECOND_TEXTURE_ADDRESS;
+     CHECK_FALSE(LovePlusFramebuffer(LOVE_PLUS_ID, true, false, 1, wrong_color, depth, Viewport(),
+-                                    ResolutionScale::FromSteps(4)));
++                                    ResolutionScale::FromSteps(100)));
+     auto wrong_depth = depth;
+     wrong_depth.addr = COLOR_ADDRESS;
+     CHECK_FALSE(LovePlusFramebuffer(LOVE_PLUS_ID, true, false, 1, color, wrong_depth, Viewport(),
+-                                    ResolutionScale::FromSteps(4)));
++                                    ResolutionScale::FromSteps(100)));
+     wrong_color = color;
+     wrong_color.width = 511;
+     CHECK_FALSE(LovePlusFramebuffer(LOVE_PLUS_ID, true, false, 1, wrong_color, depth, Viewport(),
+-                                    ResolutionScale::FromSteps(4)));
++                                    ResolutionScale::FromSteps(100)));
+     wrong_depth = depth;
+     wrong_depth.height = 1023;
+     CHECK_FALSE(LovePlusFramebuffer(LOVE_PLUS_ID, true, false, 1, color, wrong_depth, Viewport(),
+-                                    ResolutionScale::FromSteps(4)));
++                                    ResolutionScale::FromSteps(100)));
+ }
+ 
+ TEST_CASE("Abyss pacing correction is limited to its exact enabled title",
+diff --git a/src/video_core/CMakeLists.txt b/src/video_core/CMakeLists.txt
+index 60e68e93a..68d0418c8 100644
+--- a/src/video_core/CMakeLists.txt
++++ b/src/video_core/CMakeLists.txt
+@@ -78,6 +78,8 @@ add_library(video_core STATIC EXCLUDE_FROM_ALL
+     right_eye_disabler.cpp
+     right_eye_disabler.h
+     shader/debug_data.h
++    shader_preset_path.cpp
++    shader_preset_path.h
+     shader/generator/glsl_fs_shader_gen.cpp
+     shader/generator/glsl_fs_shader_gen.h
+     shader/generator/glsl_shader_decompiler.cpp
+diff --git a/src/video_core/renderer_base.cpp b/src/video_core/renderer_base.cpp
+index 1fa8800db..ea3ab4dbb 100644
+--- a/src/video_core/renderer_base.cpp
++++ b/src/video_core/renderer_base.cpp
+@@ -5,6 +5,8 @@
+ #include <algorithm>
+ #include <atomic>
+ #include <chrono>
++#include <charconv>
++#include <string_view>
+ #include <cstdlib>
+ #include "common/diagnostics.h"
+ #include "common/hitch_tracker.h"
+@@ -122,7 +124,20 @@ Common::ResolutionScale RendererBase::GetBottomResolutionScaleFactor() {
+ #endif
+     // The setting: 0 for the top screen's scale, which dynamic resolution lowers and raises
+     // for both screens; a scale of its own stays as it is set
+-    const float own = Settings::values.bottom_resolution_factor.GetValue();
++    static const float launch_scale = [] {
++        const char* value = std::getenv("AZAHAR_RF_BOTTOM_RESOLUTION");
++        if (!value) {
++            return -1.f;
++        }
++        const std::string_view text{value};
++        float scale{};
++        const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), scale);
++        return error == std::errc{} && end == text.data() + text.size() &&
++                       (scale == 0.f || (scale >= 1.f && scale <= 18.f))
++                   ? scale : -1.f;
++    }();
++    const float own = launch_scale >= 0.f ? launch_scale
++                                          : Settings::values.bottom_resolution_factor.GetValue();
+     return own >= 1.f ? Common::ResolutionScale::Closest(own) : top;
+ }
+ 
+diff --git a/src/video_core/renderer_vulkan/librashader/librashader_ld.h b/src/video_core/renderer_vulkan/librashader/librashader_ld.h
+index 4a64e0b88..669f10353 100644
+--- a/src/video_core/renderer_vulkan/librashader/librashader_ld.h
++++ b/src/video_core/renderer_vulkan/librashader/librashader_ld.h
+@@ -74,7 +74,16 @@ typedef void *_LIBRASHADER_IMPL_HANDLE;
+         }                                                \
+     }
+ typedef void *_LIBRASHADER_IMPL_HANDLE;
+-#define _LIBRASHADER_LOAD dlopen("librashader.so", RTLD_LAZY)
++static inline _LIBRASHADER_IMPL_HANDLE __librashader_load_library(void) {
++    void *library = dlopen("librashader.so", RTLD_LAZY);
++    if (library == 0) {
++        // Meson installs this release with an ABI-versioned name and, on some image build
++        // systems, an unusable absolute symlink to it.
++        library = dlopen("librashader.so.2", RTLD_LAZY);
++    }
++    return library;
++}
++#define _LIBRASHADER_LOAD (__librashader_load_library())
+ #endif
+ 
+ #include "librashader.h"
+diff --git a/src/video_core/renderer_vulkan/renderer_vulkan.cpp b/src/video_core/renderer_vulkan/renderer_vulkan.cpp
+index 880507ef2..dc12388f8 100644
+--- a/src/video_core/renderer_vulkan/renderer_vulkan.cpp
++++ b/src/video_core/renderer_vulkan/renderer_vulkan.cpp
+@@ -19,6 +19,7 @@
+ #include "video_core/gpu.h"
+ #include "video_core/pica/pica_core.h"
+ #include "video_core/post_processing.h"
++#include "video_core/shader_preset_path.h"
+ #include "video_core/renderer_vulkan/renderer_vulkan.h"
+ #include "video_core/renderer_vulkan/vk_memory_util.h"
+ #include "video_core/renderer_vulkan/vk_shader_util.h"
+@@ -1762,9 +1763,13 @@ void RendererVulkan::DrawScreens(Frame* frame, const Layout::FramebufferLayout&
+ }
+ 
+ void RendererVulkan::LoadShaderPreset() {
+-    const std::string& preset = Settings::values.shader_preset.GetValue();
+-    preset_runner->Load(preset.empty() ? std::string{}
+-                                       : VideoCore::GetShaderPresetFolder() + preset);
++    const std::string folder = VideoCore::GetShaderPresetFolder();
++    const auto resolve = [&folder](const std::string& preset) {
++        return VideoCore::ResolveShaderPresetPath(folder, preset).value_or(std::string{});
++    };
++    const std::string& top = Settings::values.shader_preset.GetValue();
++    const std::string& bottom = Settings::values.shader_preset_bottom.GetValue();
++    preset_runner->Load(resolve(top), resolve(bottom));
+ }
+ 
+ void RendererVulkan::RunShaderPresets(const Frame& frame, const Layout::FramebufferLayout& layout) {
+@@ -1782,6 +1787,9 @@ void RendererVulkan::RunShaderPresets(const Frame& frame, const Layout::Framebuf
+                                      present_samplers[1]);
+     }
+     const auto run = [&](u32 preset_screen, u32 screen_id, const Common::Rectangle<u32>& place) {
++        if (!preset_runner->Active(preset_screen)) {
++            return;
++        }
+         ScreenInfo& info = screen_infos[screen_id];
+         if (!info.image || info.image_width == 0 || info.image_height == 0) {
+             return;
+diff --git a/src/video_core/renderer_vulkan/vk_shader_preset.cpp b/src/video_core/renderer_vulkan/vk_shader_preset.cpp
+index 4adc635ac..e19a65a77 100644
+--- a/src/video_core/renderer_vulkan/vk_shader_preset.cpp
++++ b/src/video_core/renderer_vulkan/vk_shader_preset.cpp
+@@ -2,6 +2,7 @@
+ // Licensed under GPLv3 or any later version
+ // Refer to the LICENSE.txt file included.
+ 
++#include <algorithm>
+ #include "common/assert.h"
+ #include "common/logging/log.h"
+ #include "video_core/renderer_vulkan/vk_instance.h"
+@@ -96,18 +97,26 @@ ShaderPresetRunner::~ShaderPresetRunner() {
+     instance.GetDevice().destroyRenderPass(source_pass);
+ }
+ 
+-void ShaderPresetRunner::Load(const std::string& path) {
+-    if (path == loaded_path) {
+-        return;
++void ShaderPresetRunner::Load(const std::string& top_path, const std::string& bottom_path) {
++    const std::array<std::string, 2> paths{top_path, bottom_path};
++    std::array<bool, 2> changed{};
++    bool any_changed = false;
++    for (std::size_t i = 0; i < paths.size(); i++) {
++        changed[i] = paths[i] != loaded_paths[i];
++        any_changed |= changed[i];
+     }
+-    loaded_path = path;
+-    // What is on its way to the GPU may still run the chains before
+-    scheduler.Finish();
+-    Free();
+-    if (path.empty()) {
++    if (!any_changed) {
+         return;
+     }
+-    if (!library) {
++
++    // What is on its way to the GPU may still run the chains being replaced
++    scheduler.Finish();
++
++    const bool needs_library =
++        std::any_of(paths.begin(), paths.end(), [](const std::string& path) {
++            return !path.empty();
++        });
++    if (needs_library && !library) {
+         auto loaded = std::make_unique<Library>();
+         loaded->api = librashader_load_instance();
+         if (!loaded->api.instance_loaded) {
+@@ -118,20 +127,35 @@ void ShaderPresetRunner::Load(const std::string& path) {
+         LOG_INFO(Render_Vulkan, "Shader presets: librashader loaded, API version {}",
+                  library->api.instance_api_version());
+     }
++
++    if (!library) {
++        // Both requested paths are empty, so disabling the loaded presets needs no library
++        for (std::size_t i = 0; i < paths.size(); i++) {
++            if (changed[i]) {
++                FreeScreen(static_cast<u32>(i));
++                loaded_paths[i] = paths[i];
++            }
++        }
++        return;
++    }
+     const libra_instance_t& api = library->api;
+ 
+-    // The preset is used up by making a chain: one for each screen
++    // Make only the requested new chains. The old chains stay until every one has succeeded.
+     std::array<libra_shader_preset_t, 2> presets{};
+-    for (auto& preset : presets) {
+-        const libra_error_t error = api.preset_create(path.c_str(), &preset);
++    for (std::size_t i = 0; i < paths.size(); i++) {
++        if (!changed[i] || paths[i].empty()) {
++            continue;
++        }
++        const libra_error_t error = api.preset_create(paths[i].c_str(), &presets[i]);
+         if (error) {
+-            LOG_ERROR(Render_Vulkan, "Shader preset {} could not be read: {}", path,
++            LOG_ERROR(Render_Vulkan, "Shader preset {} could not be read: {}", paths[i],
+                       ErrorText(api, error));
+-            for (auto& made : presets) {
++            for (libra_shader_preset_t& made : presets) {
+                 if (made) {
+                     api.preset_free(&made);
+                 }
+             }
++            LOG_WARNING(Render_Vulkan, "Shader presets: the loaded presets were kept");
+             return;
+         }
+     }
+@@ -150,27 +174,57 @@ void ShaderPresetRunner::Load(const std::string& path) {
+     options.disable_cache = true;
+ 
+     // The chains' first work is recorded into a command buffer of their own, which is run to
+-    // the end before they are used
++    // the end before they are used. librashader invalidates a preset once this is called.
+     std::array<libra_error_t, 2> errors{};
+-    scheduler.Record([this, &api, &presets, &errors, device, options](vk::CommandBuffer cmdbuf) {
++    std::array<libra_vk_filter_chain_t, 2> new_chains{};
++    scheduler.Record([this, &api, &presets, &errors, &new_chains, device,
++                      options](vk::CommandBuffer cmdbuf) {
+         for (std::size_t i = 0; i < presets.size(); i++) {
++            if (!presets[i]) {
++                continue;
++            }
+             libra_vk_filter_chain_t chain{};
+             errors[i] = api.vk_filter_chain_create_deferred(&presets[i], device, cmdbuf, &options,
+                                                             &chain);
+-            chains[i] = errors[i] ? nullptr : chain;
++            new_chains[i] = errors[i] ? nullptr : chain;
+         }
+     });
+     scheduler.Finish();
+-    for (const libra_error_t error : errors) {
++    bool failed = false;
++    for (std::size_t i = 0; i < errors.size(); i++) {
++        const libra_error_t error = errors[i];
+         if (error) {
+-            LOG_ERROR(Render_Vulkan, "Shader preset {} could not be made: {}", path,
++            failed = true;
++            LOG_ERROR(Render_Vulkan, "Shader preset {} could not be made: {}", paths[i],
+                       ErrorText(api, error));
+-            Free();
+-            return;
+         }
+     }
+-    active = true;
+-    LOG_INFO(Render_Vulkan, "Shader preset {} loaded", path);
++    if (failed) {
++        for (libra_vk_filter_chain_t& chain : new_chains) {
++            if (chain) {
++                api.vk_filter_chain_free(&chain);
++                chain = nullptr;
++            }
++        }
++        LOG_WARNING(Render_Vulkan, "Shader presets: the loaded presets were kept");
++        return;
++    }
++
++    for (std::size_t i = 0; i < paths.size(); i++) {
++        if (!changed[i]) {
++            continue;
++        }
++        const u32 screen = static_cast<u32>(i);
++        if (paths[i].empty()) {
++            FreeScreen(screen);
++            LOG_INFO(Render_Vulkan, "Shader preset disabled for screen {}", screen);
++        } else {
++            FreeChain(screen);
++            chains[screen] = static_cast<void*>(new_chains[i]);
++            LOG_INFO(Render_Vulkan, "Shader preset {} loaded for screen {}", paths[i], screen);
++        }
++        loaded_paths[i] = paths[i];
++    }
+ }
+ 
+ ShaderPresetRunner::Target ShaderPresetRunner::Source(u32 screen, u32 width, u32 height) {
+@@ -181,7 +235,7 @@ ShaderPresetRunner::Target ShaderPresetRunner::Source(u32 screen, u32 width, u32
+ }
+ 
+ vk::ImageView ShaderPresetRunner::Run(u32 screen, u32 width, u32 height) {
+-    if (!active || screen >= chains.size() || !chains[screen] || !sources[screen].image ||
++    if (screen >= chains.size() || !chains[screen] || !sources[screen].image ||
+         width == 0 || height == 0) {
+         return {};
+     }
+@@ -210,8 +264,8 @@ vk::ImageView ShaderPresetRunner::Run(u32 screen, u32 width, u32 height) {
+         .width = width,
+         .height = height,
+     };
+-    // (The handle is kept as a plain pointer, librashader's own type is one too)
+-    auto* const chain = reinterpret_cast<libra_vk_filter_chain_t*>(&chains[screen]);
++    // (The handle is kept as a plain pointer so the class header need not include librashader)
++    auto chain = static_cast<libra_vk_filter_chain_t>(chains[screen]);
+     scheduler.Record([api = &library->api, chain, input, target, frame = frame_count,
+                       options](vk::CommandBuffer cmdbuf) {
+         const vk::ImageSubresourceRange range{vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1};
+@@ -228,8 +282,9 @@ vk::ImageView ShaderPresetRunner::Run(u32 screen, u32 width, u32 height) {
+         cmdbuf.pipelineBarrier(vk::PipelineStageFlagBits::eFragmentShader,
+                                vk::PipelineStageFlagBits::eColorAttachmentOutput, {}, {}, {},
+                                before);
+-        const libra_error_t error = api->vk_filter_chain_frame(chain, cmdbuf, frame, input, target,
+-                                                               nullptr, nullptr, &options);
++        libra_vk_filter_chain_t frame_chain = chain;
++        const libra_error_t error = api->vk_filter_chain_frame(&frame_chain, cmdbuf, frame, input,
++                                                               target, nullptr, nullptr, &options);
+         if (error) {
+             static bool told = false;
+             if (!told) {
+@@ -256,24 +311,25 @@ vk::ImageView ShaderPresetRunner::Run(u32 screen, u32 width, u32 height) {
+ }
+ 
+ void ShaderPresetRunner::Free() {
+-    active = false;
+-    if (library) {
+-        for (void*& chain : chains) {
+-            if (chain) {
+-                auto handle = static_cast<libra_vk_filter_chain_t>(chain);
+-                library->api.vk_filter_chain_free(&handle);
+-                chain = nullptr;
+-            }
+-        }
+-    }
+-    for (Image& image : sources) {
+-        Destroy(image);
+-    }
+-    for (Image& image : outputs) {
+-        Destroy(image);
++    FreeScreen(0);
++    FreeScreen(1);
++}
++
++void ShaderPresetRunner::FreeChain(u32 screen) {
++    if (chains[screen] && library) {
++        auto handle = static_cast<libra_vk_filter_chain_t>(chains[screen]);
++        library->api.vk_filter_chain_free(&handle);
++        chains[screen] = nullptr;
+     }
+ }
+ 
++void ShaderPresetRunner::FreeScreen(u32 screen) {
++    FreeChain(screen);
++    Destroy(sources[screen]);
++    Destroy(outputs[screen]);
++    loaded_paths[screen].clear();
++}
++
+ void ShaderPresetRunner::Ensure(Image& image, u32 width, u32 height, vk::Format format,
+                                 vk::ImageUsageFlags usage, bool with_framebuffer) {
+     if (image.image && image.width == width && image.height == height) {
+diff --git a/src/video_core/renderer_vulkan/vk_shader_preset.h b/src/video_core/renderer_vulkan/vk_shader_preset.h
+index 06e6f00fe..553058498 100644
+--- a/src/video_core/renderer_vulkan/vk_shader_preset.h
++++ b/src/video_core/renderer_vulkan/vk_shader_preset.h
+@@ -18,9 +18,9 @@ class Instance;
+ class Scheduler;
+ 
+ /**
+- * Runs RetroArch shader presets (.slangp, as libretro's shader packs have them) over the screens
+- * with librashader, which is loaded at run time (librashader.so): without it nothing here does
+- * anything. Each screen has a filter chain of its own, as the presets keep frames of their own.
++ * Runs RetroArch shader presets (.slangp or .slang, as libretro's shader packs have them) over the
++ * screens with librashader, which is loaded at run time (librashader.so): without it nothing here
++ * does anything. Each screen has a filter chain of its own, as presets keep frames of their own.
+  *
+  * A preset reads a screen the way it is shown (upright where the console's own image of it lies
+  * on its side): the renderer draws it so into Source() first.
+@@ -33,14 +33,21 @@ public:
+                                 vk::Format source_format);
+     ~ShaderPresetRunner();
+ 
+-    /// Whether a preset is loaded
++    /// Whether either screen has a preset loaded
+     [[nodiscard]] bool Active() const noexcept {
+-        return active;
++        return chains[0] != nullptr || chains[1] != nullptr;
+     }
+ 
+-    /// Loads the preset at that path (a file system path) for both screens, in place of the one
+-    /// before; an empty path or one that fails leaves none. Waits for the GPU.
+-    void Load(const std::string& path);
++    /// Whether the screen (0 top, 1 bottom) has a preset loaded
++    [[nodiscard]] bool Active(u32 screen) const noexcept {
++        return screen < chains.size() && chains[screen] != nullptr;
++    }
++
++    /// Replaces the presets of the screens that changed. An empty path disables the preset of
++    /// that screen and leaves its regular rendering or LCD effect alone. The changes are
++    /// transactional: if any requested preset cannot be loaded, the previous chains remain.
++    /// Waits for the GPU.
++    void Load(const std::string& top_path, const std::string& bottom_path);
+ 
+     /// Where the picture of a screen (0 top, 1 bottom) the preset reads is drawn: a render pass
+     /// whose image is ready to be read by the preset afterwards
+@@ -72,6 +79,8 @@ private:
+     struct Library;
+ 
+     void Free();
++    void FreeChain(u32 screen);
++    void FreeScreen(u32 screen);
+     void Ensure(Image& image, u32 width, u32 height, vk::Format format,
+                 vk::ImageUsageFlags usage, bool with_framebuffer);
+     void Destroy(Image& image);
+@@ -81,8 +90,7 @@ private:
+     const vk::Format source_format;
+     vk::RenderPass source_pass{};
+     std::unique_ptr<Library> library;
+-    bool active{};
+-    std::string loaded_path;
++    std::array<std::string, 2> loaded_paths;
+     /// For each screen: its filter chain, the picture the preset reads and the image it draws into
+     std::array<void*, 2> chains{};
+     std::array<Image, 2> sources{};
+diff --git a/src/video_core/shader_preset_path.cpp b/src/video_core/shader_preset_path.cpp
+new file mode 100644
+index 000000000..a128aed3e
+--- /dev/null
++++ b/src/video_core/shader_preset_path.cpp
+@@ -0,0 +1,62 @@
++// Copyright 2026 Azahar Emulator Project
++// Licensed under GPLv3 or any later version
++// Refer to the LICENSE.txt file included.
++
++#include <cctype>
++#include "common/common_paths.h"
++#include "common/string_util.h"
++#include "video_core/shader_preset_path.h"
++
++namespace VideoCore {
++
++std::optional<std::string> ResolveShaderPresetPath(std::string_view folder,
++                                                   std::string_view relative) {
++    if (folder.empty() || relative.empty()) {
++        return std::nullopt;
++    }
++    if (relative.front() == '/' || relative.front() == '\\') {
++        return std::nullopt;
++    }
++
++    std::string normalized;
++    normalized.reserve(relative.size());
++    for (const char character : relative) {
++        if (character == ':' || character == '\0') {
++            return std::nullopt;
++        }
++        normalized.push_back(character == '\\' ? '/' : character);
++    }
++
++    std::size_t begin = 0;
++    while (begin <= normalized.size()) {
++        const std::size_t end = normalized.find('/', begin);
++        const std::string_view component{normalized.data() + begin,
++                                         (end == std::string::npos ? normalized.size() : end) -
++                                             begin};
++        if (component.empty() || component == "." || component == "..") {
++            return std::nullopt;
++        }
++        if (end == std::string::npos) {
++            break;
++        }
++        begin = end + 1;
++    }
++
++    const std::size_t dot = normalized.rfind('.');
++    if (dot == std::string::npos || dot == 0) {
++        return std::nullopt;
++    }
++    const std::string extension = Common::ToLower(normalized.substr(dot));
++    if (extension != ".slangp" && extension != ".slang") {
++        return std::nullopt;
++    }
++
++    std::string result{folder};
++    if (result.empty() || (result.back() != '/' && result.back() != '\\')) {
++        result += DIR_SEP;
++    }
++    result += normalized;
++    return result;
++}
++
++} // namespace VideoCore
+diff --git a/src/video_core/shader_preset_path.h b/src/video_core/shader_preset_path.h
+new file mode 100644
+index 000000000..6b602e8d1
+--- /dev/null
++++ b/src/video_core/shader_preset_path.h
+@@ -0,0 +1,21 @@
++// Copyright 2026 Azahar Emulator Project
++// Licensed under GPLv3 or any later version
++// Refer to the LICENSE.txt file included.
++
++#pragma once
++
++#include <optional>
++#include <string>
++#include <string_view>
++
++namespace VideoCore {
++
++/// Resolves a shader preset setting relative to the folder of libretro's shader pack.
++///
++/// The setting is deliberately kept relative so that a configuration file cannot make the
++/// renderer read an arbitrary file on the device. Absolute paths, parent traversal, and files
++/// that librashader cannot load as presets are rejected and produce `std::nullopt`.
++[[nodiscard]] std::optional<std::string> ResolveShaderPresetPath(std::string_view folder,
++                                                                std::string_view relative);
++
++} // namespace VideoCore
+diff --git a/src/video_core/skull_profiles.cpp b/src/video_core/skull_profiles.cpp
+index 501fba750..4de695215 100644
+--- a/src/video_core/skull_profiles.cpp
++++ b/src/video_core/skull_profiles.cpp
+@@ -27,18 +27,12 @@ bool HasLovePlusShape(const SurfaceParams& params, PAddr address) {
+ } // namespace
+ 
+ std::optional<Common::ResolutionScale> LovePlusScale(Common::ResolutionScale scale) {
+-    // The native core stores percentages in steps of 25 and computes
+-    // n = (3 * percent + 1) >> 1. RF represents scales in quarter steps.
+-    constexpr u32 MAX_SCALE_STEPS = 18 * Common::ResolutionScale::STEPS;
+-    if (scale.Steps() < Common::ResolutionScale::STEPS || scale.Steps() > MAX_SCALE_STEPS) {
++    const u32 percent = scale.Steps();
++    if (percent < Common::ResolutionScale::LOWEST || percent > Common::ResolutionScale::HIGHEST) {
+         return std::nullopt;
+     }
+-    const u32 percent = scale.Steps() * 25;
+-    const u32 converted = (3 * percent + 1) >> 1;
+-    if (converted % 25 != 0) {
+-        return std::nullopt;
+-    }
+-    return Common::ResolutionScale::FromSteps(converted / 25);
++    // The two half-sized axes use a 150% intermediate scale for a 75% target.
++    return Common::ResolutionScale::FromSteps((3 * percent + 1) / 2);
+ }
+ 
+ std::optional<ScaleAdjustment> LovePlusTexture(u64 title_id, bool enabled,

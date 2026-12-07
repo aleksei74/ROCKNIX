@@ -22,7 +22,7 @@ if [ "${OPENGLES_SUPPORT}" = "yes" ]; then
 fi
 
 if [ "${VULKAN_SUPPORT}" = "yes" ]; then
-  PKG_DEPENDS_TARGET+=" ${VULKAN}"
+  PKG_DEPENDS_TARGET+=" ${VULKAN} lsfg-vk librashader"
 fi
 
 PKG_CMAKE_OPTS_TARGET+=" -DENABLE_OPENGL=ON \

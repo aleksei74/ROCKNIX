@@ -1,0 +1,1066 @@
+diff --git a/CMakeModules/GenerateSettingKeys.cmake b/CMakeModules/GenerateSettingKeys.cmake
+index aeb4ddc67..ed8927932 100644
+--- a/CMakeModules/GenerateSettingKeys.cmake
++++ b/CMakeModules/GenerateSettingKeys.cmake
+@@ -109,6 +109,8 @@ foreach(KEY IN ITEMS
+     "cardboard_y_shift"
+     "filter_mode"
+     "screen_upscaling"
++    "screen_top_lcd_effect"
++    "screen_bottom_lcd_effect"
+     "screen_upscaling_sharpness"
+     "screen_upscaling_bottom"
+     "screen_supersampling"
+diff --git a/src/citra_qt/configuration/config.cpp b/src/citra_qt/configuration/config.cpp
+index f9f78184a..0abe5dbb3 100644
+--- a/src/citra_qt/configuration/config.cpp
++++ b/src/citra_qt/configuration/config.cpp
+@@ -751,6 +751,8 @@ void QtConfig::ReadRendererValues() {
+     ReadGlobalSetting(Settings::values.disable_right_eye_render);
+ 
+     ReadGlobalSetting(Settings::values.simulate_3ds_gpu_timings);
++    ReadGlobalSetting(Settings::values.screen_top_lcd_effect);
++    ReadGlobalSetting(Settings::values.screen_bottom_lcd_effect);
+ 
+     if (global) {
+         ReadBasicSetting(Settings::values.use_shader_jit);
+@@ -1313,6 +1315,8 @@ void QtConfig::SaveRendererValues() {
+     WriteGlobalSetting(Settings::values.disable_right_eye_render);
+ 
+     WriteGlobalSetting(Settings::values.simulate_3ds_gpu_timings);
++    WriteGlobalSetting(Settings::values.screen_top_lcd_effect);
++    WriteGlobalSetting(Settings::values.screen_bottom_lcd_effect);
+ 
+     if (global) {
+         WriteSetting(Settings::QKeys::use_shader_jit, Settings::values.use_shader_jit.GetValue(),
+diff --git a/src/citra_qt/configuration/configure_enhancements.cpp b/src/citra_qt/configuration/configure_enhancements.cpp
+index cd230255f..8fa4a9176 100644
+--- a/src/citra_qt/configuration/configure_enhancements.cpp
++++ b/src/citra_qt/configuration/configure_enhancements.cpp
+@@ -44,6 +44,9 @@ ConfigureEnhancements::ConfigureEnhancements(QWidget* parent)
+     const bool hardware_graphics = graphics_api != Settings::GraphicsAPI::Software;
+     ui->resolution_factor_combobox->setEnabled(hardware_graphics);
+     ui->antialiasing_combobox->setEnabled(hardware_graphics);
++    const bool vulkan = graphics_api == Settings::GraphicsAPI::Vulkan;
++    ui->screen_top_lcd_effect_combobox->setEnabled(vulkan);
++    ui->screen_bottom_lcd_effect_combobox->setEnabled(vulkan);
+ 
+     // TODO(wunk): MSAA requires GPU capabilities to be understood at config-time before the backend
+     // has actually been created. Disable all UI MSAA options until this feature is available.
+@@ -87,6 +90,10 @@ void ConfigureEnhancements::SetConfiguration() {
+                                                &Settings::values.antialiasing);
+         ConfigurationShared::SetPerGameSetting(ui->texture_filter_combobox,
+                                                &Settings::values.texture_filter);
++        ConfigurationShared::SetPerGameSetting(ui->screen_top_lcd_effect_combobox,
++                                               &Settings::values.screen_top_lcd_effect);
++        ConfigurationShared::SetPerGameSetting(ui->screen_bottom_lcd_effect_combobox,
++                                               &Settings::values.screen_bottom_lcd_effect);
+         ConfigurationShared::SetHighlight(ui->widget_texture_filter,
+                                           !Settings::values.texture_filter.UsingGlobal());
+     } else {
+@@ -96,6 +103,10 @@ void ConfigureEnhancements::SetConfiguration() {
+             static_cast<int>(Settings::values.antialiasing.GetValue()));
+         ui->texture_filter_combobox->setCurrentIndex(
+             static_cast<int>(Settings::values.texture_filter.GetValue()));
++        ui->screen_top_lcd_effect_combobox->setCurrentIndex(
++            static_cast<int>(Settings::values.screen_top_lcd_effect.GetValue()));
++        ui->screen_bottom_lcd_effect_combobox->setCurrentIndex(
++            static_cast<int>(Settings::values.screen_bottom_lcd_effect.GetValue()));
+     }
+ 
+     ui->render_3d_combobox->setCurrentIndex(
+@@ -170,6 +181,10 @@ void ConfigureEnhancements::ApplyConfiguration() {
+                                              ui->resolution_factor_combobox, ResolutionFactorAt);
+     ConfigurationShared::ApplyPerGameSetting(&Settings::values.antialiasing,
+                                              ui->antialiasing_combobox);
++    ConfigurationShared::ApplyPerGameSetting(&Settings::values.screen_top_lcd_effect,
++                                             ui->screen_top_lcd_effect_combobox);
++    ConfigurationShared::ApplyPerGameSetting(&Settings::values.screen_bottom_lcd_effect,
++                                             ui->screen_bottom_lcd_effect_combobox);
+     Settings::values.render_3d =
+         static_cast<Settings::StereoRenderOption>(ui->render_3d_combobox->currentIndex());
+     Settings::values.swap_eyes_3d = ui->swap_eyes_3d->isChecked();
+@@ -210,6 +225,10 @@ void ConfigureEnhancements::SetupPerGameUI() {
+         ui->widget_resolution->setEnabled(Settings::values.resolution_factor.UsingGlobal());
+         ui->widget_antialiasing->setEnabled(Settings::values.antialiasing.UsingGlobal());
+         ui->widget_texture_filter->setEnabled(Settings::values.texture_filter.UsingGlobal());
++        ui->widget_top_lcd_effect->setEnabled(
++            Settings::values.screen_top_lcd_effect.UsingGlobal());
++        ui->widget_bottom_lcd_effect->setEnabled(
++            Settings::values.screen_bottom_lcd_effect.UsingGlobal());
+         ui->toggle_linear_filter->setEnabled(Settings::values.filter_mode.UsingGlobal());
+         ui->use_integer_scaling->setEnabled(Settings::values.use_integer_scaling.UsingGlobal());
+         ui->toggle_dump_textures->setEnabled(Settings::values.dump_textures.UsingGlobal());
+@@ -256,4 +275,11 @@ void ConfigureEnhancements::SetupPerGameUI() {
+     ConfigurationShared::SetColoredComboBox(
+         ui->texture_filter_combobox, ui->widget_texture_filter,
+         static_cast<int>(Settings::values.texture_filter.GetValue(true)));
++
++    ConfigurationShared::SetColoredComboBox(
++        ui->screen_top_lcd_effect_combobox, ui->widget_top_lcd_effect,
++        static_cast<int>(Settings::values.screen_top_lcd_effect.GetValue(true)));
++    ConfigurationShared::SetColoredComboBox(
++        ui->screen_bottom_lcd_effect_combobox, ui->widget_bottom_lcd_effect,
++        static_cast<int>(Settings::values.screen_bottom_lcd_effect.GetValue(true)));
+ }
+diff --git a/src/citra_qt/configuration/configure_enhancements.ui b/src/citra_qt/configuration/configure_enhancements.ui
+index 3f76906bb..d3d7b816a 100644
+--- a/src/citra_qt/configuration/configure_enhancements.ui
++++ b/src/citra_qt/configuration/configure_enhancements.ui
+@@ -122,6 +122,64 @@
+         </property>
+        </widget>
+       </item>
++      <item>
++       <widget class="QWidget" name="widget_top_lcd_effect" native="true">
++        <layout class="QHBoxLayout" name="horizontalLayout_top_lcd">
++         <property name="leftMargin"><number>0</number></property>
++         <property name="topMargin"><number>0</number></property>
++         <property name="rightMargin"><number>0</number></property>
++         <property name="bottomMargin"><number>0</number></property>
++         <item>
++          <widget class="QLabel" name="top_lcd_effect_label">
++           <property name="text"><string>Top Screen LCD Effect</string></property>
++          </widget>
++         </item>
++         <item>
++          <widget class="QComboBox" name="screen_top_lcd_effect_combobox">
++           <property name="toolTip">
++             <string>SKULL screen effect for the top screen. Vulkan only. Off preserves normal scaling, filtering and upscaling.</string>
++           </property>
++           <item><property name="text"><string>Off</string></property></item>
++           <item><property name="text"><string notr="true">LCD1x</string></property></item>
++           <item><property name="text"><string notr="true">LCD3x</string></property></item>
++           <item><property name="text"><string notr="true">zfast LCD</string></property></item>
++           <item><property name="text"><string notr="true">Retro</string></property></item>
++           <item><property name="text"><string notr="true">Bevel</string></property></item>
++           <item><property name="text"><string notr="true">Sharp Bilinear</string></property></item>
++          </widget>
++         </item>
++        </layout>
++       </widget>
++      </item>
++      <item>
++       <widget class="QWidget" name="widget_bottom_lcd_effect" native="true">
++        <layout class="QHBoxLayout" name="horizontalLayout_bottom_lcd">
++         <property name="leftMargin"><number>0</number></property>
++         <property name="topMargin"><number>0</number></property>
++         <property name="rightMargin"><number>0</number></property>
++         <property name="bottomMargin"><number>0</number></property>
++         <item>
++          <widget class="QLabel" name="bottom_lcd_effect_label">
++           <property name="text"><string>Bottom Screen LCD Effect</string></property>
++          </widget>
++         </item>
++         <item>
++          <widget class="QComboBox" name="screen_bottom_lcd_effect_combobox">
++           <property name="toolTip">
++             <string>SKULL screen effect for the bottom screen. Vulkan only. Off preserves normal scaling, filtering and upscaling.</string>
++           </property>
++           <item><property name="text"><string>Off</string></property></item>
++           <item><property name="text"><string notr="true">LCD1x</string></property></item>
++           <item><property name="text"><string notr="true">LCD3x</string></property></item>
++           <item><property name="text"><string notr="true">zfast LCD</string></property></item>
++           <item><property name="text"><string notr="true">Retro</string></property></item>
++           <item><property name="text"><string notr="true">Bevel</string></property></item>
++           <item><property name="text"><string notr="true">Sharp Bilinear</string></property></item>
++          </widget>
++         </item>
++        </layout>
++       </widget>
++      </item>
+       <item>
+        <widget class="QWidget" name="widget_shader" native="true">
+         <layout class="QHBoxLayout" name="horizontalLayout_2">
+@@ -409,6 +467,8 @@
+  <tabstops>
+   <tabstop>resolution_factor_combobox</tabstop>
+   <tabstop>toggle_linear_filter</tabstop>
++  <tabstop>screen_top_lcd_effect_combobox</tabstop>
++  <tabstop>screen_bottom_lcd_effect_combobox</tabstop>
+   <tabstop>shader_combobox</tabstop>
+   <tabstop>texture_filter_combobox</tabstop>
+   <tabstop>render_3d_combobox</tabstop>
+diff --git a/src/common/settings.cpp b/src/common/settings.cpp
+index 438506441..25b0d42b7 100644
+--- a/src/common/settings.cpp
++++ b/src/common/settings.cpp
+@@ -117,6 +117,8 @@ void LogSettings() {
+     log_setting("Renderer_ShaderPreset", values.shader_preset.GetValue());
+     log_setting("Renderer_FilterMode", values.filter_mode.GetValue());
+     log_setting("Renderer_ScreenUpscaling", values.screen_upscaling.GetValue());
++    log_setting("Renderer_ScreenTopLcdEffect", values.screen_top_lcd_effect.GetValue());
++    log_setting("Renderer_ScreenBottomLcdEffect", values.screen_bottom_lcd_effect.GetValue());
+     log_setting("Renderer_ScreenUpscalingSharpness", values.screen_upscaling_sharpness.GetValue());
+     log_setting("Renderer_ScreenUpscalingBottom", values.screen_upscaling_bottom.GetValue());
+     log_setting("Renderer_ScreenSupersampling", values.screen_supersampling.GetValue());
+@@ -266,6 +268,8 @@ void RestoreGlobalState(bool is_powered_on) {
+     values.factor_3d.SetGlobal(true);
+     values.filter_mode.SetGlobal(true);
+     values.screen_upscaling.SetGlobal(true);
++    values.screen_top_lcd_effect.SetGlobal(true);
++    values.screen_bottom_lcd_effect.SetGlobal(true);
+     values.screen_upscaling_sharpness.SetGlobal(true);
+     values.screen_upscaling_bottom.SetGlobal(true);
+     values.screen_supersampling.SetGlobal(true);
+diff --git a/src/common/settings.h b/src/common/settings.h
+index ce98404c8..aa292d855 100644
+--- a/src/common/settings.h
++++ b/src/common/settings.h
+@@ -178,6 +178,17 @@ enum class ScreenUpscaling : u32 {
+     Cubic = 4,
+ };
+ 
++/// How each 3DS screen is presented before the renderer's normal upscaling path
++enum class ScreenLcdEffect : u32 {
++    Disabled = 0,
++    LCD1x = 1,
++    LCD3x = 2,
++    ZfastLCD = 3,
++    Retro = 4,
++    Bevel = 5,
++    SharpBilinear = 6,
++};
++
+ enum class AspectRatio : u32 {
+     Default = 0,
+     R16_9 = 1,
+@@ -699,6 +710,12 @@ struct Values {
+     SwitchableSetting<bool> filter_mode{true, Keys::filter_mode};
+     SwitchableSetting<ScreenUpscaling> screen_upscaling{ScreenUpscaling::Filter,
+                                                         Keys::screen_upscaling};
++    /// SKULL LCD effects from the upstream GammaOS/Nano shader set, selected independently for
++    /// the top and bottom screens. Vulkan only.
++    SwitchableSetting<ScreenLcdEffect> screen_top_lcd_effect{ScreenLcdEffect::Disabled,
++                                                             Keys::screen_top_lcd_effect};
++    SwitchableSetting<ScreenLcdEffect> screen_bottom_lcd_effect{ScreenLcdEffect::Disabled,
++                                                                Keys::screen_bottom_lcd_effect};
+     /// How much the upscalers sharpen, in percent. (Of Snapdragon Game Super Resolution 100 is half
+     /// of its own default, and closer to a picture drawn at that size than that.)
+     SwitchableSetting<u32, true> screen_upscaling_sharpness{100, 0, 200,
+diff --git a/src/video_core/host_shaders/CMakeLists.txt b/src/video_core/host_shaders/CMakeLists.txt
+index 6b59c2f5d..9f6b7415e 100644
+--- a/src/video_core/host_shaders/CMakeLists.txt
++++ b/src/video_core/host_shaders/CMakeLists.txt
+@@ -28,10 +28,16 @@ set(SHADER_FILES
+     vulkan_present.vert
+     vulkan_present_anaglyph.frag
+     vulkan_present_area.frag
++    vulkan_present_bevel.frag
+     vulkan_present_cubic.frag
+     vulkan_present_interlaced.frag
++    vulkan_present_lcd1x.frag
++    vulkan_present_lcd3x.frag
+     vulkan_present_light.frag
++    vulkan_present_retro.frag
+     vulkan_present_sgsr1.frag
++    vulkan_present_sharp_bilinear.frag
++    vulkan_present_zfast_lcd.frag
+     vulkan_stand_in.frag
+     vulkan_blit_depth_stencil.frag
+     vulkan_cursor.frag
+diff --git a/src/video_core/host_shaders/vulkan_present_bevel.frag b/src/video_core/host_shaders/vulkan_present_bevel.frag
+new file mode 100644
+index 000000000..db001cf27
+--- /dev/null
++++ b/src/video_core/host_shaders/vulkan_present_bevel.frag
+@@ -0,0 +1,99 @@
++// Copyright 2026 SKULL / GammaOS contributors
++// Licensed under GPLv2 or any later version
++// Refer to the license.txt file included.
++
++// Port of bevel (Hyllian), with Nano's gamma 2.0 approximation from the pinned Nano present shaders.
++// Uses Azahar's present push constants and clamps sampling to the screen's source area.
++
++#version 450 core
++#extension GL_ARB_separate_shader_objects : enable
++
++layout (location = 0) in vec2 frag_tex_coord;
++layout (location = 0) out vec4 color;
++
++layout (push_constant, std140) uniform DrawInfo {
++    mat4 modelview_matrix;
++    vec4 screen_area;
++    vec4 image_size;
++    int screen_id_l;
++    int screen_id_r;
++    float output_rows;
++    int reverse_interlaced;
++    float edge_sharpness;
++    float output_columns;
++    int layer;
++};
++
++layout (set = 0, binding = 0) uniform sampler2D screen_textures[3];
++
++vec3 Fetch(vec2 coord) {
++#ifdef ARRAY_DYNAMIC_INDEX
++    return texture(screen_textures[screen_id_l], coord).rgb;
++#else
++    switch (screen_id_l) {
++    case 0:
++        return texture(screen_textures[0], coord).rgb;
++    case 1:
++        return texture(screen_textures[1], coord).rgb;
++    default:
++        return texture(screen_textures[2], coord).rgb;
++    }
++#endif
++}
++
++// The screens are stored sideways. Convert the normalized texture coordinate to a position in
++// 3DS screen pixels and back, bounded to the screen's part of the source image.
++vec2 ScreenPos(vec2 tc) {
++    const vec2 size = vec2(screen_id_l == 2 ? 320.0 : 400.0, 240.0);
++    return vec2((tc.y - screen_area.y) / (screen_area.w - screen_area.y),
++                (screen_area.z - tc.x) / (screen_area.z - screen_area.x)) * size;
++}
++
++vec2 NativeSize() {
++    return vec2(screen_id_l == 2 ? 320.0 : 400.0, 240.0);
++}
++
++vec3 Pixel(vec2 tc) {
++    const vec2 centre = (floor(tc * image_size.xy) + 0.5) * image_size.zw;
++    const vec2 low = screen_area.xy + 0.5 * image_size.zw;
++    const vec2 high = screen_area.zw - 0.5 * image_size.zw;
++    return Fetch(clamp(centre, low, high));
++}
++
++float LcdStrength() {
++    const vec2 native_size = NativeSize();
++    const float out_per_3ds = max(0.001,
++        min(max(output_columns, output_rows) / max(native_size.x, native_size.y),
++            min(output_columns, output_rows) / min(native_size.x, native_size.y)));
++    return clamp((out_per_3ds - 1.5) / 1.5, 0.0, 1.0);
++}
++
++// Inverse of ScreenPos, including the sideways framebuffer's vertical direction.
++vec2 TexCoordAt(vec2 p) {
++    const vec2 pos = p / NativeSize();
++    return vec2(mix(screen_area.z, screen_area.x, pos.y),
++                mix(screen_area.y, screen_area.w, pos.x));
++}
++
++// One output pixel measured in native 3DS pixels, as in the pinned Nano port.
++vec2 LcdPixelSize() {
++    const vec2 size = NativeSize();
++    const float scale = max(0.001,
++        min(max(output_columns, output_rows) / max(size.x, size.y),
++            min(output_columns, output_rows) / min(size.x, size.y)));
++    return vec2(1.0 / scale);
++}
++
++const float BEVEL_LEVEL = 0.2;
++
++void main() {
++    const vec2 p = ScreenPos(frag_tex_coord);
++    const float k = LcdStrength();
++    const vec2 pos = fract(p);
++    const vec3 s = Pixel(frag_tex_coord);
++    vec3 c = s * s;
++    const float r = sqrt(pos.x + pos.y);
++    const vec3 delta = mix(vec3(BEVEL_LEVEL), vec3(1.0 - BEVEL_LEVEL), c);
++    c = clamp(c + delta * (1.0 - r) * k, 0.0, 1.0);
++    color = vec4(sqrt(c), 1.0);
++}
+diff --git a/src/video_core/host_shaders/vulkan_present_lcd1x.frag b/src/video_core/host_shaders/vulkan_present_lcd1x.frag
+new file mode 100644
+index 000000000..36ea3d8e0
+--- /dev/null
++++ b/src/video_core/host_shaders/vulkan_present_lcd1x.frag
+@@ -0,0 +1,84 @@
++// Copyright 2026 SKULL / GammaOS contributors
++// Licensed under GPLv2 or any later version
++// Refer to the license.txt file included.
++
++// LCD1x (Gigaherz, tweaked by jdgleaver), ported from the SKULL/GammaOS Nano present shader
++// set. The scanlines and columns are keyed to the 3DS screen's own pixels, independent of the
++// internal render resolution. The effect fades in from 1.5 output pixels per 3DS pixel and is
++// full from 3 output pixels, as upstream Nano does.
++
++#version 450 core
++#extension GL_ARB_separate_shader_objects : enable
++
++layout (location = 0) in vec2 frag_tex_coord;
++layout (location = 0) out vec4 color;
++
++layout (push_constant, std140) uniform DrawInfo {
++    mat4 modelview_matrix;
++    vec4 screen_area;
++    vec4 image_size;
++    int screen_id_l;
++    int screen_id_r;
++    float output_rows;
++    int reverse_interlaced;
++    float edge_sharpness;
++    float output_columns;
++    int layer;
++};
++
++layout (set = 0, binding = 0) uniform sampler2D screen_textures[3];
++
++vec3 Fetch(vec2 coord) {
++#ifdef ARRAY_DYNAMIC_INDEX
++    return texture(screen_textures[screen_id_l], coord).rgb;
++#else
++    switch (screen_id_l) {
++    case 0:
++        return texture(screen_textures[0], coord).rgb;
++    case 1:
++        return texture(screen_textures[1], coord).rgb;
++    default:
++        return texture(screen_textures[2], coord).rgb;
++    }
++#endif
++}
++
++// The screens are stored sideways. Convert the normalized texture coordinate to a position in
++// 3DS screen pixels and back, bounded to the screen's part of the source image.
++vec2 ScreenPos(vec2 tc) {
++    const vec2 size = vec2(screen_id_l == 2 ? 320.0 : 400.0, 240.0);
++    return vec2((tc.y - screen_area.y) / (screen_area.w - screen_area.y),
++                (screen_area.z - tc.x) / (screen_area.z - screen_area.x)) * size;
++}
++
++vec2 NativeSize() {
++    return vec2(screen_id_l == 2 ? 320.0 : 400.0, 240.0);
++}
++
++vec3 Pixel(vec2 tc) {
++    const vec2 centre = (floor(tc * image_size.xy) + 0.5) * image_size.zw;
++    const vec2 low = screen_area.xy + 0.5 * image_size.zw;
++    const vec2 high = screen_area.zw - 0.5 * image_size.zw;
++    return Fetch(clamp(centre, low, high));
++}
++
++float LcdStrength() {
++    const vec2 native_size = NativeSize();
++    const float out_per_3ds = max(0.001,
++        min(max(output_columns, output_rows) / max(native_size.x, native_size.y),
++            min(output_columns, output_rows) / min(native_size.x, native_size.y)));
++    return clamp((out_per_3ds - 1.5) / 1.5, 0.0, 1.0);
++}
++
++const float PI = 3.141592654;
++const float BRIGHTEN_SCANLINES = 16.0;
++const float BRIGHTEN_LCD = 4.0;
++
++void main() {
++    const vec2 p = ScreenPos(frag_tex_coord);
++    const float strength = LcdStrength();
++    const vec2 angle = 2.0 * PI * (p - 0.25);
++    const float yfactor = (BRIGHTEN_SCANLINES + sin(angle.y)) / (BRIGHTEN_SCANLINES + 1.0);
++    const float xfactor = (BRIGHTEN_LCD + sin(angle.x)) / (BRIGHTEN_LCD + 1.0);
++    color = vec4(Pixel(frag_tex_coord) * mix(1.0, yfactor * xfactor, strength), 1.0);
++}
+diff --git a/src/video_core/host_shaders/vulkan_present_lcd3x.frag b/src/video_core/host_shaders/vulkan_present_lcd3x.frag
+new file mode 100644
+index 000000000..5612d41fc
+--- /dev/null
++++ b/src/video_core/host_shaders/vulkan_present_lcd3x.frag
+@@ -0,0 +1,85 @@
++// Copyright 2026 SKULL / GammaOS contributors
++// Licensed under GPLv2 or any later version
++// Refer to the license.txt file included.
++
++// LCD3x (Gigaherz), ported from the SKULL/GammaOS Nano present shader set. It adds red, green and
++// blue subpixel columns to scanlines, keyed to the 3DS screen's own pixels at any internal
++// resolution. The effect fades in from 1.5 output pixels per 3DS pixel and is full from 3, as
++// upstream Nano does.
++
++#version 450 core
++#extension GL_ARB_separate_shader_objects : enable
++
++layout (location = 0) in vec2 frag_tex_coord;
++layout (location = 0) out vec4 color;
++
++layout (push_constant, std140) uniform DrawInfo {
++    mat4 modelview_matrix;
++    vec4 screen_area;
++    vec4 image_size;
++    int screen_id_l;
++    int screen_id_r;
++    float output_rows;
++    int reverse_interlaced;
++    float edge_sharpness;
++    float output_columns;
++    int layer;
++};
++
++layout (set = 0, binding = 0) uniform sampler2D screen_textures[3];
++
++vec3 Fetch(vec2 coord) {
++#ifdef ARRAY_DYNAMIC_INDEX
++    return texture(screen_textures[screen_id_l], coord).rgb;
++#else
++    switch (screen_id_l) {
++    case 0:
++        return texture(screen_textures[0], coord).rgb;
++    case 1:
++        return texture(screen_textures[1], coord).rgb;
++    default:
++        return texture(screen_textures[2], coord).rgb;
++    }
++#endif
++}
++
++// The screens are stored sideways. Convert the normalized texture coordinate to a position in
++// 3DS screen pixels and back, bounded to the screen's part of the source image.
++vec2 ScreenPos(vec2 tc) {
++    const vec2 size = vec2(screen_id_l == 2 ? 320.0 : 400.0, 240.0);
++    return vec2((tc.y - screen_area.y) / (screen_area.w - screen_area.y),
++                (screen_area.z - tc.x) / (screen_area.z - screen_area.x)) * size;
++}
++
++vec2 NativeSize() {
++    return vec2(screen_id_l == 2 ? 320.0 : 400.0, 240.0);
++}
++
++vec3 Pixel(vec2 tc) {
++    const vec2 centre = (floor(tc * image_size.xy) + 0.5) * image_size.zw;
++    const vec2 low = screen_area.xy + 0.5 * image_size.zw;
++    const vec2 high = screen_area.zw - 0.5 * image_size.zw;
++    return Fetch(clamp(centre, low, high));
++}
++
++float LcdStrength() {
++    const vec2 native_size = NativeSize();
++    const float out_per_3ds = max(0.001,
++        min(max(output_columns, output_rows) / max(native_size.x, native_size.y),
++            min(output_columns, output_rows) / min(native_size.x, native_size.y)));
++    return clamp((out_per_3ds - 1.5) / 1.5, 0.0, 1.0);
++}
++
++const float PI = 3.141592654;
++const float BRIGHTEN_SCANLINES = 16.0;
++const float BRIGHTEN_LCD = 4.0;
++const vec3 OFFSETS = vec3(PI) * vec3(1.0 / 2.0, 1.0 / 2.0 - 2.0 / 3.0, 1.0 / 2.0 - 4.0 / 3.0);
++
++void main() {
++    const vec2 p = ScreenPos(frag_tex_coord);
++    const float strength = LcdStrength();
++    const vec2 angle = 2.0 * PI * p;
++    const float yfactor = (BRIGHTEN_SCANLINES + sin(angle.y)) / (BRIGHTEN_SCANLINES + 1.0);
++    const vec3 xfactors = (BRIGHTEN_LCD + sin(angle.x + OFFSETS)) / (BRIGHTEN_LCD + 1.0);
++    color = vec4(Pixel(frag_tex_coord) * mix(vec3(1.0), yfactor * xfactors, strength), 1.0);
++}
+diff --git a/src/video_core/host_shaders/vulkan_present_retro.frag b/src/video_core/host_shaders/vulkan_present_retro.frag
+new file mode 100644
+index 000000000..ae79029d4
+--- /dev/null
++++ b/src/video_core/host_shaders/vulkan_present_retro.frag
+@@ -0,0 +1,101 @@
++// Copyright 2026 SKULL / GammaOS contributors
++// Licensed under GPLv2 or any later version
++// Refer to the license.txt file included.
++
++// Port of retro-v2 (Hyllian), with Nano's gamma 2.0 approximation from the pinned Nano present shaders.
++// Uses Azahar's present push constants and clamps sampling to the screen's source area.
++
++#version 450 core
++#extension GL_ARB_separate_shader_objects : enable
++
++layout (location = 0) in vec2 frag_tex_coord;
++layout (location = 0) out vec4 color;
++
++layout (push_constant, std140) uniform DrawInfo {
++    mat4 modelview_matrix;
++    vec4 screen_area;
++    vec4 image_size;
++    int screen_id_l;
++    int screen_id_r;
++    float output_rows;
++    int reverse_interlaced;
++    float edge_sharpness;
++    float output_columns;
++    int layer;
++};
++
++layout (set = 0, binding = 0) uniform sampler2D screen_textures[3];
++
++vec3 Fetch(vec2 coord) {
++#ifdef ARRAY_DYNAMIC_INDEX
++    return texture(screen_textures[screen_id_l], coord).rgb;
++#else
++    switch (screen_id_l) {
++    case 0:
++        return texture(screen_textures[0], coord).rgb;
++    case 1:
++        return texture(screen_textures[1], coord).rgb;
++    default:
++        return texture(screen_textures[2], coord).rgb;
++    }
++#endif
++}
++
++// The screens are stored sideways. Convert the normalized texture coordinate to a position in
++// 3DS screen pixels and back, bounded to the screen's part of the source image.
++vec2 ScreenPos(vec2 tc) {
++    const vec2 size = vec2(screen_id_l == 2 ? 320.0 : 400.0, 240.0);
++    return vec2((tc.y - screen_area.y) / (screen_area.w - screen_area.y),
++                (screen_area.z - tc.x) / (screen_area.z - screen_area.x)) * size;
++}
++
++vec2 NativeSize() {
++    return vec2(screen_id_l == 2 ? 320.0 : 400.0, 240.0);
++}
++
++vec3 Pixel(vec2 tc) {
++    const vec2 centre = (floor(tc * image_size.xy) + 0.5) * image_size.zw;
++    const vec2 low = screen_area.xy + 0.5 * image_size.zw;
++    const vec2 high = screen_area.zw - 0.5 * image_size.zw;
++    return Fetch(clamp(centre, low, high));
++}
++
++float LcdStrength() {
++    const vec2 native_size = NativeSize();
++    const float out_per_3ds = max(0.001,
++        min(max(output_columns, output_rows) / max(native_size.x, native_size.y),
++            min(output_columns, output_rows) / min(native_size.x, native_size.y)));
++    return clamp((out_per_3ds - 1.5) / 1.5, 0.0, 1.0);
++}
++
++// Inverse of ScreenPos, including the sideways framebuffer's vertical direction.
++vec2 TexCoordAt(vec2 p) {
++    const vec2 pos = p / NativeSize();
++    return vec2(mix(screen_area.z, screen_area.x, pos.y),
++                mix(screen_area.y, screen_area.w, pos.x));
++}
++
++// One output pixel measured in native 3DS pixels, as in the pinned Nano port.
++vec2 LcdPixelSize() {
++    const vec2 size = NativeSize();
++    const float scale = max(0.001,
++        min(max(output_columns, output_rows) / max(size.x, size.y),
++            min(output_columns, output_rows) / min(size.x, size.y)));
++    return vec2(1.0 / scale);
++}
++
++const float RETRO_PIXEL_SIZE = 0.84;
++
++void main() {
++    const vec2 p = ScreenPos(frag_tex_coord);
++    const vec2 ps = LcdPixelSize();
++    const float k = LcdStrength();
++    const vec3 c = Pixel(frag_tex_coord);
++    const vec2 fp = fract(p);
++    const vec2 f = clamp(clamp(fp + 0.5 * ps, 0.0, 1.0) - RETRO_PIXEL_SIZE, vec2(0.0), ps) / ps;
++    const float m = max(f.x, f.y) * k;
++    // In gamma 2.0: sqrt(clamp(c * c * w, 0, 1)) == clamp(c * sqrt(w), 0, 1) for w >= 0,
++    // so one scalar square root per pixel does it.
++    const float w = mix(mix(1.0, 1.04 + fp.x * fp.y, k), 0.36, m);
++    color = vec4(clamp(c * sqrt(w), 0.0, 1.0), 1.0);
++}
+diff --git a/src/video_core/host_shaders/vulkan_present_sharp_bilinear.frag b/src/video_core/host_shaders/vulkan_present_sharp_bilinear.frag
+new file mode 100644
+index 000000000..277bf01e1
+--- /dev/null
++++ b/src/video_core/host_shaders/vulkan_present_sharp_bilinear.frag
+@@ -0,0 +1,104 @@
++// Copyright 2026 SKULL / GammaOS contributors
++// Licensed under GPLv2 or any later version
++// Refer to the license.txt file included.
++
++// Port of sharp-bilinear (themaister) from the pinned Nano present shaders.
++// Uses Azahar's present push constants and clamps sampling to the screen's source area.
++
++#version 450 core
++#extension GL_ARB_separate_shader_objects : enable
++
++layout (location = 0) in vec2 frag_tex_coord;
++layout (location = 0) out vec4 color;
++
++layout (push_constant, std140) uniform DrawInfo {
++    mat4 modelview_matrix;
++    vec4 screen_area;
++    vec4 image_size;
++    int screen_id_l;
++    int screen_id_r;
++    float output_rows;
++    int reverse_interlaced;
++    float edge_sharpness;
++    float output_columns;
++    int layer;
++};
++
++layout (set = 0, binding = 0) uniform sampler2D screen_textures[3];
++
++vec3 Fetch(vec2 coord) {
++#ifdef ARRAY_DYNAMIC_INDEX
++    return texture(screen_textures[screen_id_l], coord).rgb;
++#else
++    switch (screen_id_l) {
++    case 0:
++        return texture(screen_textures[0], coord).rgb;
++    case 1:
++        return texture(screen_textures[1], coord).rgb;
++    default:
++        return texture(screen_textures[2], coord).rgb;
++    }
++#endif
++}
++
++// The screens are stored sideways. Convert the normalized texture coordinate to a position in
++// 3DS screen pixels and back, bounded to the screen's part of the source image.
++vec2 ScreenPos(vec2 tc) {
++    const vec2 size = vec2(screen_id_l == 2 ? 320.0 : 400.0, 240.0);
++    return vec2((tc.y - screen_area.y) / (screen_area.w - screen_area.y),
++                (screen_area.z - tc.x) / (screen_area.z - screen_area.x)) * size;
++}
++
++vec2 NativeSize() {
++    return vec2(screen_id_l == 2 ? 320.0 : 400.0, 240.0);
++}
++
++vec3 Pixel(vec2 tc) {
++    const vec2 centre = (floor(tc * image_size.xy) + 0.5) * image_size.zw;
++    const vec2 low = screen_area.xy + 0.5 * image_size.zw;
++    const vec2 high = screen_area.zw - 0.5 * image_size.zw;
++    return Fetch(clamp(centre, low, high));
++}
++
++float LcdStrength() {
++    const vec2 native_size = NativeSize();
++    const float out_per_3ds = max(0.001,
++        min(max(output_columns, output_rows) / max(native_size.x, native_size.y),
++            min(output_columns, output_rows) / min(native_size.x, native_size.y)));
++    return clamp((out_per_3ds - 1.5) / 1.5, 0.0, 1.0);
++}
++
++// Inverse of ScreenPos, including the sideways framebuffer's vertical direction.
++vec2 TexCoordAt(vec2 p) {
++    const vec2 pos = p / NativeSize();
++    return vec2(mix(screen_area.z, screen_area.x, pos.y),
++                mix(screen_area.y, screen_area.w, pos.x));
++}
++
++// One output pixel measured in native 3DS pixels, as in the pinned Nano port.
++vec2 LcdPixelSize() {
++    const vec2 size = NativeSize();
++    const float scale = max(0.001,
++        min(max(output_columns, output_rows) / max(size.x, size.y),
++            min(output_columns, output_rows) / min(size.x, size.y)));
++    return vec2(1.0 / scale);
++}
++
++// Texture coordinate to sample for sharp bilinear at tc.
++vec2 SharpCoord(vec2 tc, vec2 size) {
++    const vec2 texel = tc * size;
++    const vec2 scale = max(floor(1.0 / fwidth(texel)), vec2(1.0));
++    const vec2 texel_floored = floor(texel);
++    const vec2 s = fract(texel);
++    const vec2 region_range = 0.5 - 0.5 / scale;
++    const vec2 centre_dist = s - 0.5;
++    const vec2 f = (centre_dist - clamp(centre_dist, -region_range, region_range)) * scale + 0.5;
++    return (texel_floored + f) / size;
++}
++
++void main() {
++    const vec2 pos = SharpCoord(frag_tex_coord, image_size.xy);
++    const vec2 low = screen_area.xy + 0.5 * image_size.zw;
++    const vec2 high = screen_area.zw - 0.5 * image_size.zw;
++    color = vec4(Fetch(clamp(pos, low, high)), 1.0);
++}
+diff --git a/src/video_core/host_shaders/vulkan_present_zfast_lcd.frag b/src/video_core/host_shaders/vulkan_present_zfast_lcd.frag
+new file mode 100644
+index 000000000..9020ef01c
+--- /dev/null
++++ b/src/video_core/host_shaders/vulkan_present_zfast_lcd.frag
+@@ -0,0 +1,102 @@
++// Copyright 2026 SKULL / GammaOS contributors
++// Licensed under GPLv2 or any later version
++// Refer to the license.txt file included.
++
++// Port of zfast-lcd (SoltanGris42) from the pinned Nano present shaders.
++// Uses Azahar's present push constants and clamps sampling to the screen's source area.
++
++#version 450 core
++#extension GL_ARB_separate_shader_objects : enable
++
++layout (location = 0) in vec2 frag_tex_coord;
++layout (location = 0) out vec4 color;
++
++layout (push_constant, std140) uniform DrawInfo {
++    mat4 modelview_matrix;
++    vec4 screen_area;
++    vec4 image_size;
++    int screen_id_l;
++    int screen_id_r;
++    float output_rows;
++    int reverse_interlaced;
++    float edge_sharpness;
++    float output_columns;
++    int layer;
++};
++
++layout (set = 0, binding = 0) uniform sampler2D screen_textures[3];
++
++vec3 Fetch(vec2 coord) {
++#ifdef ARRAY_DYNAMIC_INDEX
++    return texture(screen_textures[screen_id_l], coord).rgb;
++#else
++    switch (screen_id_l) {
++    case 0:
++        return texture(screen_textures[0], coord).rgb;
++    case 1:
++        return texture(screen_textures[1], coord).rgb;
++    default:
++        return texture(screen_textures[2], coord).rgb;
++    }
++#endif
++}
++
++// The screens are stored sideways. Convert the normalized texture coordinate to a position in
++// 3DS screen pixels and back, bounded to the screen's part of the source image.
++vec2 ScreenPos(vec2 tc) {
++    const vec2 size = vec2(screen_id_l == 2 ? 320.0 : 400.0, 240.0);
++    return vec2((tc.y - screen_area.y) / (screen_area.w - screen_area.y),
++                (screen_area.z - tc.x) / (screen_area.z - screen_area.x)) * size;
++}
++
++vec2 NativeSize() {
++    return vec2(screen_id_l == 2 ? 320.0 : 400.0, 240.0);
++}
++
++vec3 Pixel(vec2 tc) {
++    const vec2 centre = (floor(tc * image_size.xy) + 0.5) * image_size.zw;
++    const vec2 low = screen_area.xy + 0.5 * image_size.zw;
++    const vec2 high = screen_area.zw - 0.5 * image_size.zw;
++    return Fetch(clamp(centre, low, high));
++}
++
++float LcdStrength() {
++    const vec2 native_size = NativeSize();
++    const float out_per_3ds = max(0.001,
++        min(max(output_columns, output_rows) / max(native_size.x, native_size.y),
++            min(output_columns, output_rows) / min(native_size.x, native_size.y)));
++    return clamp((out_per_3ds - 1.5) / 1.5, 0.0, 1.0);
++}
++
++// Inverse of ScreenPos, including the sideways framebuffer's vertical direction.
++vec2 TexCoordAt(vec2 p) {
++    const vec2 pos = p / NativeSize();
++    return vec2(mix(screen_area.z, screen_area.x, pos.y),
++                mix(screen_area.y, screen_area.w, pos.x));
++}
++
++// One output pixel measured in native 3DS pixels, as in the pinned Nano port.
++vec2 LcdPixelSize() {
++    const vec2 size = NativeSize();
++    const float scale = max(0.001,
++        min(max(output_columns, output_rows) / max(size.x, size.y),
++            min(output_columns, output_rows) / min(size.x, size.y)));
++    return vec2(1.0 / scale);
++}
++
++const float BORDERMULT = 14.0;
++
++void main() {
++    const vec2 p = ScreenPos(frag_tex_coord);
++    const float k = LcdStrength();
++    const vec2 centre = floor(p) + 0.5;
++    const vec2 dist = abs(centre - p);
++    float y = max(dist.x, dist.y);
++    y = y * y;
++    const float yy = y * y;
++    const float weight = 1.0 - BORDERMULT * (yy - 2.7 * yy * y);
++    vec3 c = Pixel(TexCoordAt(centre)) * mix(1.0, weight, k);
++    // The original's fake gamma ("GBA gamma hack", on in its preset).
++    c *= 0.6 + 0.4 * c;
++    color = vec4(c, 1.0);
++}
+diff --git a/src/video_core/renderer_vulkan/renderer_vulkan.cpp b/src/video_core/renderer_vulkan/renderer_vulkan.cpp
+index f22cfdda3..978ea9396 100644
+--- a/src/video_core/renderer_vulkan/renderer_vulkan.cpp
++++ b/src/video_core/renderer_vulkan/renderer_vulkan.cpp
+@@ -5,6 +5,7 @@
+ #include <algorithm>
+ #include <cmath>
+ #include <cstdio>
++#include <cstdlib>
+ #include "common/assert.h"
+ #include "common/diagnostics.h"
+ #include "common/hash.h"
+@@ -24,12 +25,18 @@
+ 
+ #include "video_core/host_shaders/vulkan_present_anaglyph_frag.h"
+ #include "video_core/host_shaders/vulkan_present_area_frag.h"
++#include "video_core/host_shaders/vulkan_present_bevel_frag.h"
+ #include "video_core/host_shaders/vulkan_present_cubic_frag.h"
+ #include "video_core/host_shaders/vulkan_present_frag.h"
+ #include "video_core/host_shaders/vulkan_present_interlaced_frag.h"
++#include "video_core/host_shaders/vulkan_present_lcd1x_frag.h"
++#include "video_core/host_shaders/vulkan_present_lcd3x_frag.h"
+ #include "video_core/host_shaders/vulkan_present_light_frag.h"
++#include "video_core/host_shaders/vulkan_present_retro_frag.h"
+ #include "video_core/host_shaders/vulkan_present_sgsr1_frag.h"
++#include "video_core/host_shaders/vulkan_present_sharp_bilinear_frag.h"
+ #include "video_core/host_shaders/vulkan_present_vert.h"
++#include "video_core/host_shaders/vulkan_present_zfast_lcd_frag.h"
+ 
+ #include "video_core/host_shaders/vulkan_cursor_frag.h"
+ #include "video_core/host_shaders/vulkan_cursor_vert.h"
+@@ -356,6 +363,16 @@ RendererVulkan::RendererVulkan(Core::System& system, Pica::PicaCore& pica_,
+                                          main_present_window.ImageCount()},
+       present_heap{instance, scheduler.GetMasterSemaphore(), PRESENT_BINDINGS, 32},
+       draw_meter{instance} {
++    // Strict launcher contract: a single literal 0 through 6. Invalid/unset values use the
++    // configured setting. Cache per renderer so getenv is never used on the draw path.
++    constexpr std::array names = {"AZAHAR_RF_SCREEN_TOP_LCD_EFFECT",
++                                  "AZAHAR_RF_SCREEN_BOTTOM_LCD_EFFECT"};
++    for (std::size_t i = 0; i < names.size(); ++i) {
++        const char* value = ::std::getenv(names[i]);
++        if (value && value[0] >= '0' && value[0] <= '6' && value[1] == '\0') {
++            lcd_effect_overrides[i] = static_cast<Settings::ScreenLcdEffect>(value[0] - '0');
++        }
++    }
+     CompileShaders();
+     BuildLayouts();
+     BuildPipelines();
+@@ -518,8 +535,10 @@ void RendererVulkan::PrepareDraw(Frame* frame, const Layout::FramebufferLayout&
+         // the setting: its samples lie between two pixels of the image to take both, see
+         // vulkan_present_area.frag)
+         const auto& place = index < 2 ? layout.top_screen : layout.bottom_screen;
+-        const bool filtered = linear || Supersamples(index, static_cast<float>(place.GetWidth()),
+-                                                     static_cast<float>(place.GetHeight()));
++        const bool lcd = !screen_infos[index].upright && LcdPipeline(index) != 0;
++        const bool filtered = lcd || linear ||
++                              Supersamples(index, static_cast<float>(place.GetWidth()),
++                                           static_cast<float>(place.GetHeight()));
+         update_queue.AddImageSampler(present_set, 0, index, screen_infos[index].image_view,
+                                      present_samplers[!filtered]);
+     }
+@@ -742,6 +761,17 @@ void RendererVulkan::CompileShaders() {
+                                               vk::ShaderStageFlagBits::eFragment, device, preamble);
+     present_shaders[AREA_PIPELINE] = Compile(HostShaders::VULKAN_PRESENT_AREA_FRAG,
+                                              vk::ShaderStageFlagBits::eFragment, device, preamble);
++    const std::array lcd_sources = {
++        HostShaders::VULKAN_PRESENT_LCD1X_FRAG, HostShaders::VULKAN_PRESENT_LCD3X_FRAG,
++        HostShaders::VULKAN_PRESENT_ZFAST_LCD_FRAG, HostShaders::VULKAN_PRESENT_RETRO_FRAG,
++        HostShaders::VULKAN_PRESENT_BEVEL_FRAG, HostShaders::VULKAN_PRESENT_SHARP_BILINEAR_FRAG};
++    for (std::size_t i = 0; i < lcd_sources.size(); ++i) {
++        present_shaders[LCD1X_PIPELINE + i] =
++            Compile(lcd_sources[i], vk::ShaderStageFlagBits::eFragment, device, preamble);
++        if (!present_shaders[LCD1X_PIPELINE + i]) {
++            LOG_ERROR(Render_Vulkan, "Unable to compile LCD effect {}; using normal scaling", i + 1);
++        }
++    }
+ 
+     cursor_vertex_shader =
+         Compile(HostShaders::VULKAN_CURSOR_VERT, vk::ShaderStageFlagBits::eVertex, device);
+@@ -938,6 +968,19 @@ void RendererVulkan::BuildPipelines() {
+             (blends ? present_pipelines : opaque_present_pipelines)[i] = pipeline;
+         }
+     }
++    for (u32 i = LCD1X_PIPELINE; i < PRESENT_PIPELINES; ++i) {
++        if (!present_shaders[i]) {
++            continue;
++        }
++        for (const bool blends : {true, false}) {
++            const vk::Pipeline pipeline = BuildPresentPipeline(present_shaders[i], blends);
++            if (!pipeline) {
++                LOG_ERROR(Render_Vulkan, "Unable to build LCD present pipeline {}", i);
++                continue;
++            }
++            (blends ? present_pipelines : opaque_present_pipelines)[i] = pipeline;
++        }
++    }
+ 
+     // Build cursor pipeline (simple position-only, inverted color blending)
+     {
+@@ -1271,6 +1314,23 @@ void RendererVulkan::LoadCustomShaders() {
+     }
+ }
+ 
++u32 RendererVulkan::LcdPipeline(u32 screen_id) const {
++    // Stereo and custom post-processing retain their existing present paths. A shader preset's
++    // image is already at its displayed size, so it must not be sampled as a sideways screen.
++    if (current_pipeline != 0 || screen_infos[screen_id].upright) {
++        return 0;
++    }
++    const auto& configured = screen_id == 2 ? Settings::values.screen_bottom_lcd_effect
++                                           : Settings::values.screen_top_lcd_effect;
++    const auto effect = lcd_effect_overrides[screen_id == 2 ? 1 : 0].value_or(configured.GetValue());
++    const u32 mode = static_cast<u32>(effect);
++    if (mode == 0 || mode > static_cast<u32>(Settings::ScreenLcdEffect::SharpBilinear)) {
++        return 0;
++    }
++    const u32 pipeline = LCD1X_PIPELINE + mode - 1;
++    return present_pipelines[pipeline] && opaque_present_pipelines[pipeline] ? pipeline : 0;
++}
++
+ u32 RendererVulkan::ChoosePresentPipeline(u32 screen_id, float width, float height) {
+     const ScreenInfo& screen_info = screen_infos[screen_id];
+     // (The screens lie on their side in memory: left and right are along the image's height)
+@@ -1287,6 +1347,9 @@ u32 RendererVulkan::ChoosePresentPipeline(u32 screen_id, float width, float heig
+         Common::MakeVec(image_width, image_height, 1.0f / image_width, 1.0f / image_height);
+     draw_info.edge_sharpness =
+         static_cast<float>(Settings::values.screen_upscaling_sharpness.GetValue()) / 100.0f;
++    if (const u32 lcd_pipeline = LcdPipeline(screen_id); lcd_pipeline != 0) {
++        return lcd_pipeline;
++    }
+     if (Supersamples(screen_id, width, height)) {
+         return AREA_PIPELINE;
+     }
+diff --git a/src/video_core/renderer_vulkan/renderer_vulkan.h b/src/video_core/renderer_vulkan/renderer_vulkan.h
+index 3ae0d3ea7..c24400979 100644
+--- a/src/video_core/renderer_vulkan/renderer_vulkan.h
++++ b/src/video_core/renderer_vulkan/renderer_vulkan.h
+@@ -91,7 +91,7 @@ static_assert(sizeof(PresentUniformData) == 124,
+               "PresentUniformData does not structure in shader!");
+ 
+ class RendererVulkan : public VideoCore::RendererBase {
+-    static constexpr std::size_t PRESENT_PIPELINES = 10;
++    static constexpr std::size_t PRESENT_PIPELINES = 16;
+     /// Of those, the ones that enlarge a screen with Snapdragon Game Super Resolution
+     static constexpr u32 SGSR_PIPELINE = 3;
+     static constexpr u32 SGSR_EDGE_PIPELINE = 4;
+@@ -106,6 +106,13 @@ class RendererVulkan : public VideoCore::RendererBase {
+     /// one, or where it does not compile, their pipelines are null.
+     static constexpr u32 CUSTOM_PIPELINE = 8;
+     static constexpr u32 CUSTOM_ANAGLYPH_PIPELINE = 9;
++    /// SKULL screen effects in ScreenLcdEffect order, selected per screen
++    static constexpr u32 LCD1X_PIPELINE = 10;
++    static constexpr u32 LCD3X_PIPELINE = 11;
++    static constexpr u32 ZFAST_LCD_PIPELINE = 12;
++    static constexpr u32 RETRO_PIPELINE = 13;
++    static constexpr u32 BEVEL_PIPELINE = 14;
++    static constexpr u32 SHARP_BILINEAR_PIPELINE = 15;
+ 
+ public:
+     explicit RendererVulkan(Core::System& system, Pica::PicaCore& pica, Frontend::EmuWindow& window,
+@@ -182,6 +189,8 @@ private:
+     /// The pipeline a screen is drawn with that is shown `width` pixels along its 240 and `height`
+     /// along its length, with what that one wants to know
+     u32 ChoosePresentPipeline(u32 screen_id, float width, float height);
++    /// The available LCD pipeline for this screen, or zero for the normal present path.
++    u32 LcdPipeline(u32 screen_id) const;
+     /// Whether a screen drawn `width` by `height` pixels of the layout (either way round) is shown
+     /// smaller than the part of its image that is the screen, and is to be averaged for it
+     bool Supersamples(u32 screen_id, float width, float height) const;
+@@ -231,8 +240,8 @@ private:
+     DescriptorHeap present_heap;
+     vk::UniquePipelineLayout present_pipeline_layout;
+     /// With blending, and without it
+-    std::array<vk::Pipeline, PRESENT_PIPELINES> present_pipelines;
+-    std::array<vk::Pipeline, PRESENT_PIPELINES> opaque_present_pipelines;
++    std::array<vk::Pipeline, PRESENT_PIPELINES> present_pipelines{};
++    std::array<vk::Pipeline, PRESENT_PIPELINES> opaque_present_pipelines{};
+     /// Whether what is drawn now lets through what is below it
+     bool layer_blends{};
+     /// Pixels of the frame being drawn for one of the layout
+@@ -248,10 +257,12 @@ private:
+     std::array<GpuSpanMeter::Sum, 2> reported_copies{};
+     u32 report_vblanks{};
+     std::chrono::steady_clock::time_point report_start{};
+-    std::array<vk::ShaderModule, PRESENT_PIPELINES> present_shaders;
++    std::array<vk::ShaderModule, PRESENT_PIPELINES> present_shaders{};
+     std::array<vk::Sampler, 2> present_samplers;
+     vk::ShaderModule present_vertex_shader;
+     u32 current_pipeline = 0;
++    /// Process-only overrides, read once per renderer; never written to Settings or its files.
++    std::array<std::optional<Settings::ScreenLcdEffect>, 2> lcd_effect_overrides{};
+     /// The names of the post-processing shaders that were loaded (or not found or failed), for
+     /// CUSTOM_PIPELINE and CUSTOM_ANAGLYPH_PIPELINE; empty for the built-in ones. And their text.
+     std::array<std::string, 2> custom_shader_names;

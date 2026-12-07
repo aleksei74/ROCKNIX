@@ -6,6 +6,17 @@
 . /etc/profile
 set_kill set "-9 azahar-rf"
 
+# Validate a resolution factor the way SKULL's Android settings do. The emulator parses and rounds
+# it to hundredths, so pass the decimal through unchanged rather than introducing shell rounding.
+normalize_resolution_factor() {
+  local resolution_input=$1
+  awk -v resolution_value="${resolution_input}" 'BEGIN {
+    if (resolution_value !~ /^[+]?(([0-9]+([.][0-9]*)?)|([.][0-9]+))$/ ||
+        resolution_value + 0 < 0.25 || resolution_value + 0 > 18) exit 2
+    print resolution_value
+  }'
+}
+
 # Load gptokeyb support files
 control-gen_init.sh
 source /storage/.config/gptokeyb/control.ini
@@ -62,14 +73,12 @@ PLATFORM=$(echo "${2}"| sed "s#^/.*/##")
 CPU=$(get_setting cpu_speed "${PLATFORM}" "${GAME}")
 EMOUSE=$(get_setting emulate_mouse "${PLATFORM}" "${GAME}")
 RENDERER=$(get_setting graphics_backend "${PLATFORM}" "${GAME}")
-unset AZAHAR_RF_SKIP_DUPLICATE_PRESENTS
-if [ "${RENDERER:-2}" = "2" ] && [ "${LSFGVK_ENV:-0}" != "1" ]; then
-  case "$(get_setting skip_duplicate_presents "${PLATFORM}" "${GAME}")" in
-    0) export AZAHAR_RF_SKIP_DUPLICATE_PRESENTS=0 ;;
-    1) export AZAHAR_RF_SKIP_DUPLICATE_PRESENTS=1 ;;
-  esac
-fi
 RES=$(get_setting resolution_scale "${PLATFORM}" "${GAME}")
+unset AZAHAR_RF_BOTTOM_RESOLUTION
+BOTTOM_RES=$(get_setting bottom_resolution "${PLATFORM}" "${GAME}")
+if [ -n "${BOTTOM_RES}" ]; then
+  export AZAHAR_RF_BOTTOM_RESOLUTION="${BOTTOM_RES}"
+fi
 INTEGER_SCALING=$(get_setting integer_scaling "${PLATFORM}" "${GAME}")
 ROTATE=$(get_setting rotate_screen "${PLATFORM}" "${GAME}")
 SLAYOUT=$(get_setting screen_layout "${PLATFORM}" "${GAME}")
@@ -80,6 +89,82 @@ ASYNC_SHADER_COMPILATION=$(get_setting async_shader_compilation "${PLATFORM}" "$
 DISABLE_RIGHT_EYE_RENDER=$(get_setting disable_right_eye_render "${PLATFORM}" "${GAME}")
 SIMULATE_3DS_GPU_TIMINGS=$(get_setting simulate_3ds_gpu_timings "${PLATFORM}" "${GAME}")
 SIMULATE_HEADPHONES_PLUGGED=$(get_setting simulate_headphones_plugged "${PLATFORM}" "${GAME}")
+TOP_LCD_EFFECT=$(get_setting screen_top_lcd_effect "${PLATFORM}" "${GAME}")
+BOTTOM_LCD_EFFECT=$(get_setting screen_bottom_lcd_effect "${PLATFORM}" "${GAME}")
+
+# LCD effects are ephemeral for this emulator process. No selection leaves the Qt preference
+# untouched; invalid values also defer to Qt. These values remain process-only.
+unset AZAHAR_RF_SCREEN_TOP_LCD_EFFECT AZAHAR_RF_SCREEN_BOTTOM_LCD_EFFECT
+case "${TOP_LCD_EFFECT}" in
+  0|1|2|3|4|5|6) export AZAHAR_RF_SCREEN_TOP_LCD_EFFECT="${TOP_LCD_EFFECT}" ;;
+esac
+case "${BOTTOM_LCD_EFFECT}" in
+  0|1|2|3|4|5|6) export AZAHAR_RF_SCREEN_BOTTOM_LCD_EFFECT="${BOTTOM_LCD_EFFECT}" ;;
+esac
+
+# BEGIN AZAHAR_RF_LSFG
+for lsfg_variable in ${!LSFGVK_@}; do
+  unset "${lsfg_variable}"
+done
+export DISABLE_LSFGVK=1
+
+LSFG_ENABLE=$(get_setting lsfg_enable "${PLATFORM}" "${GAME}")
+LSFG_MULTIPLIER=$(get_setting lsfg_multiplier "${PLATFORM}" "${GAME}")
+LSFG_FLOW_SCALE=$(get_setting lsfg_flow_scale "${PLATFORM}" "${GAME}")
+LSFG_PERFORMANCE_MODE=$(get_setting lsfg_performance_mode "${PLATFORM}" "${GAME}")
+case "${LSFG_MULTIPLIER}" in
+  2|3|4) ;;
+  *) LSFG_MULTIPLIER=2 ;;
+esac
+case "${LSFG_FLOW_SCALE}" in
+  1.00|0.90|0.80|0.70|0.60|0.50|0.40|0.30|0.25) ;;
+  *) LSFG_FLOW_SCALE=0.30 ;;
+esac
+case "${LSFG_PERFORMANCE_MODE}" in
+  0|1) ;;
+  *) LSFG_PERFORMANCE_MODE=1 ;;
+esac
+
+find_lsfg_dll() {
+  local lsfg_candidate
+  for lsfg_candidate in \
+    "/storage/.config/azahar-rf/lossless/Lossless.dll" \
+    "/storage/roms/bios/azahar-rf/Lossless.dll" \
+    "/storage/games-internal/roms/steam/steamapps/common/Lossless Scaling/Lossless.dll" \
+    "/storage/.local/share/Steam/steamapps/common/Lossless Scaling/Lossless.dll" \
+    "/storage/roms/steam/steamapps/common/Lossless Scaling/Lossless.dll"; do
+    if [ -f "${lsfg_candidate}" ] && [ -r "${lsfg_candidate}" ] && [ -O "${lsfg_candidate}" ]; then
+      printf '%s\n' "${lsfg_candidate}"
+      return 0
+    fi
+  done
+  return 1
+}
+
+if [ "${LSFG_ENABLE}" = "1" ] && [ "${RENDERER:-2}" = "2" ] &&
+   [ -f /usr/lib/liblsfg-vk-layer.so ]; then
+  if LSFG_DLL_PATH=$(find_lsfg_dll); then
+    unset DISABLE_LSFGVK
+    export LSFGVK_ENV=1
+    export LSFGVK_DLL_PATH="${LSFG_DLL_PATH}"
+    export LSFGVK_MULTIPLIER="${LSFG_MULTIPLIER}"
+    export LSFGVK_FLOW_SCALE="${LSFG_FLOW_SCALE}"
+    export LSFGVK_PERFORMANCE_MODE="${LSFG_PERFORMANCE_MODE}"
+  fi
+fi
+# END AZAHAR_RF_LSFG
+
+unset AZAHAR_RF_SKIP_DUPLICATE_PRESENTS
+if [ "${RENDERER:-2}" = "2" ]; then
+  if [ "${LSFGVK_ENV:-0}" = "1" ]; then
+    export AZAHAR_RF_SKIP_DUPLICATE_PRESENTS=0
+  else
+    case "$(get_setting skip_duplicate_presents "${PLATFORM}" "${GAME}")" in
+      0) export AZAHAR_RF_SKIP_DUPLICATE_PRESENTS=0 ;;
+      1) export AZAHAR_RF_SKIP_DUPLICATE_PRESENTS=1 ;;
+    esac
+  fi
+fi
 
 #Set the cores to use
 CORES=$(get_setting "cores" "${PLATFORM}" "${GAME}")
@@ -103,10 +188,16 @@ esac
 sed -i '/^resolution_factor\\default=/c\resolution_factor\\default=false' ${CONF_FILE}
 
 case "${RES}" in
-  0) sed -i '/^resolution_factor=/c\resolution_factor=0' ${CONF_FILE};;
-  1.25|1.5|1.75|2|2.25|2.5|2.75|3) sed -i "/^resolution_factor=/c\resolution_factor=${RES}" "${CONF_FILE}";;
-  *) sed -i '/^resolution_factor=/c\resolution_factor=1' ${CONF_FILE};;
+  0)
+    RESOLUTION_FACTOR=0
+    ;;
+  *)
+    if ! RESOLUTION_FACTOR=$(normalize_resolution_factor "${RES}"); then
+      RESOLUTION_FACTOR=1
+    fi
+    ;;
 esac
+sed -i "/^resolution_factor=/c\\resolution_factor=${RESOLUTION_FACTOR}" "${CONF_FILE}"
 
 # Integer scaling - default to false
 sed -i '/^use_integer_scaling\\default=/c\use_integer_scaling\\default=false' ${CONF_FILE}
@@ -180,6 +271,10 @@ case "${SLAYOUT}" in
     # Side by Side
     sed -i '/^layout_option=/c\layout_option=3' ${CONF_FILE}
     sed -i '/^swap_screen=/c\swap_screen=false' ${CONF_FILE}
+    ;;
+  custom)
+    sed -i '/^layout_option=/c\layout_option=6' "${CONF_FILE}"
+    sed -i '/^swap_screen=/c\swap_screen=false' "${CONF_FILE}"
     ;;
   5)
     # Separate windows
