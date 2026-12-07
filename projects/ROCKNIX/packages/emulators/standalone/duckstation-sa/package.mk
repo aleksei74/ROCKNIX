@@ -2,7 +2,7 @@
 # Copyright (C) 2024-present ROCKNIX (https://github.com/ROCKNIX)
 
 PKG_NAME="duckstation-sa"
-PKG_VERSION="0.1-12870"
+PKG_VERSION="0.1-13119"
 PKG_LICENSE="CC-BY-NC-ND-4.0"
 PKG_SITE="https://github.com/stenzek/duckstation"
 PKG_DEPENDS_TARGET="toolchain"
@@ -12,11 +12,11 @@ PKG_TOOLCHAIN="manual"
 case ${TARGET_ARCH} in
   x86_64)
     PKG_URL="${PKG_SITE}/releases/download/latest/DuckStation-x64.AppImage"
-    PKG_SHA256="c1366ee5933d80a9df7ec337bf023da6ebaf92518b65df8a76c0dcc177b17a82"
+    PKG_SHA256="1387e44943d414059b0deee05e12543f6054686a011759b4f4410c36904af674"
     ;;
   aarch64)
     PKG_URL="${PKG_SITE}/releases/download/latest/DuckStation-arm64.AppImage"
-    PKG_SHA256="3cd9e8465a6979e98eea69f5c512d4764b9f1f9d8cc58422665eede4b0a3e045"
+    PKG_SHA256="60d731c2e6050cae8820107593b6cc3ab9d0f2163b183608606b12f730bdcbdb"
     ;;
 esac
 
