@@ -1,0 +1,70 @@
+Subject: [PATCH] Add opt-in Vulkan texture copy fallback skip
+
+Behavior reference: Raikopon 7097ea317ec2.
+Only skips guest-triggered software fallbacks that do not target a display buffer.
+Renderer-internal deferred copies and transfer completion are unchanged.
+
+--- a/src/video_core/rocknix_low_spec.h
++++ b/src/video_core/rocknix_low_spec.h
+@@ -21,6 +21,11 @@
+     return enabled;
+ }
+ 
++inline bool SkipTextureCopy() {
++    static const bool enabled = IsEnabled("AZAHAR_RF_SKIP_TEXTURE_COPY");
++    return enabled;
++}
++
+ inline bool SkipCpuWrite() {
+     static const bool enabled = IsEnabled("AZAHAR_RF_SKIP_CPU_WRITE");
+     return enabled;
+--- a/src/video_core/gpu.cpp
++++ b/src/video_core/gpu.cpp
+@@ -32,6 +32,7 @@
+ #include "video_core/frame_liveness.h"
+ #include "video_core/frame_state_dump.h"
+ #include "video_core/gpu.h"
++#include "video_core/rocknix_low_spec.h"
+ #include "video_core/gpu_debugger.h"
+ #include "video_core/gpu_impl.h"
+ #include "video_core/pica/pica_core.h"
+@@ -1663,6 +1664,7 @@
+     // Whether a rule finds that it need not be done. What it reads and writes as memory: a
+     // transfer reads as many rows as it puts out, each as long as the rows of its source are;
+     // a copy reads and writes rows with gaps between them.
++    bool output_on_display = false;
+     bool left_out;
+     {
+         const PAddr input_start = config.GetPhysicalInputAddress();
+@@ -1681,6 +1683,10 @@
+             input_size = extent(config.texture_copy.input_width, config.texture_copy.input_gap);
+             written = extent(config.texture_copy.output_width, config.texture_copy.output_gap);
+         }
++        if (config.is_texture_copy && RocknixLowSpec::SkipTextureCopy()) {
++            output_on_display = IsOnDisplay(impl->pica.regs.framebuffer_config, output_start,
++                                            output_start + written);
++        }
+         left_out = work_rules->LeavesOutTransfer(TransferFacts{
+             input_start, input_start + input_size, output_start, output_start + written, config});
+     }
+@@ -1701,10 +1707,16 @@
+         if (left_out) {
+             CITRA_FRAME_DUMP("  texcopy left out: {}", work_rules->LastWhy());
+         } else if (!impl->rasterizer->AccelerateTextureCopy(config)) {
+-            CITRA_TRACE_SCOPE("GPU::TextureCopy (software fallback)");
+-            CITRA_FRAME_DUMP("  texcopy: SOFTWARE fallback");
+-            impl->memory.NoteGpuWritten(output_start, output_size);
+-            impl->sw_blitter->TextureCopy(config);
++            if (RocknixLowSpec::SkipTextureCopy() && !output_on_display &&
++                !impl->debug_context &&
++                Settings::values.graphics_api.GetValue() == Settings::GraphicsAPI::Vulkan) {
++                CITRA_FRAME_DUMP("  texcopy: experimental skip of guest software fallback");
++            } else {
++                CITRA_TRACE_SCOPE("GPU::TextureCopy (software fallback)");
++                CITRA_FRAME_DUMP("  texcopy: SOFTWARE fallback");
++                impl->memory.NoteGpuWritten(output_start, output_size);
++                impl->sw_blitter->TextureCopy(config);
++            }
+         }
+         CITRA_FRAME_DUMP("texcopy end");
+         delay = DelayGenerator::CalculateDelayNanoseconds(

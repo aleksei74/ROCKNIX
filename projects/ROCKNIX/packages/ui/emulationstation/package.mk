@@ -96,6 +96,30 @@ makeinstall_target() {
 EOF
   fi
 
+  # The RK3566 image is shared with many devices. The boot setup selects the
+  # candidate menu only on the RG DS models, or on SM6115.
+  local feature_cfg="${INSTALL}/usr/config/emulationstation/es_features.cfg"
+  case "${DEVICE}:${VULKAN_SUPPORT}" in
+    RK3566:yes|SM6115:yes)
+      mkdir -p "${INSTALL}/usr/share/emulationstation"
+      cp -a "${feature_cfg}" "${INSTALL}/usr/share/emulationstation/es_features-azahar-rf-low-spec.cfg"
+      xmlstarlet ed --inplace -d '//emulator[@name="hakux"]' \
+        "${INSTALL}/usr/share/emulationstation/es_features-azahar-rf-low-spec.cfg"
+      ;;
+  esac
+  if [ "${DEVICE}" != "SM6115" ] &&
+     [ -f "${INSTALL}/usr/share/emulationstation/es_features-azahar-rf-low-spec.cfg" ]; then
+    xmlstarlet ed --inplace -d '//feature[@value="linux_nce"]' \
+      "${INSTALL}/usr/share/emulationstation/es_features-azahar-rf-low-spec.cfg"
+  fi
+  if [ "${DEVICE}" = "SM6115" ] && [ "${VULKAN_SUPPORT}" != "yes" ]; then
+    # NCE is a CPU option and does not depend on Vulkan.
+    :
+  else
+    xmlstarlet ed --inplace -d '//feature[@value="linux_nce"]' "${feature_cfg}"
+  fi
+  xmlstarlet ed --inplace -d '//feature[@value="azahar_rf_skip_slow_draw" or @value="azahar_rf_skip_cpu_write" or @value="azahar_rf_skip_texture_copy"]' "${feature_cfg}"
+
   #Delete all vulkan options from es_features when vulkan is not present
   if [ ! "${VULKAN_SUPPORT}" = "yes" ]; then
     xmlstarlet ed --inplace -d '//choice[contains(@name, "vulkan")]' ${INSTALL}/usr/config/emulationstation/es_features.cfg

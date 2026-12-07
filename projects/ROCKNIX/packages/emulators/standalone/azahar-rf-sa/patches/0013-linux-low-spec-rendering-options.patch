@@ -1,0 +1,88 @@
+Subject: [PATCH] Add opt-in Linux Vulkan rendering shortcuts
+
+Behavior references: Citra MMJ 302b0c3bc431 and Raikopon 7097ea317ec2.
+Adapted to RF draw state restoration and CPU write tracking.
+
+--- a/src/video_core/pica/pica_core.cpp
++++ b/src/video_core/pica/pica_core.cpp
+@@ -34,6 +34,7 @@
+ #include "video_core/pica/pica_core.h"
+ #include "video_core/pica/used_of_light.h"
+ #include "video_core/pica/vertex_loader.h"
++#include "video_core/rocknix_low_spec.h"
+ #include "video_core/rasterizer_interface.h"
+ #include "video_core/shader/debug_data.h"
+ #include "video_core/shader/shader.h"
+@@ -3430,6 +3431,17 @@
+         rasterizer->NoteDrawVertexDepth(std::nullopt);
+     }
+ 
++    if (VideoCore::RocknixLowSpec::SkipSlowDraw() &&
++        Settings::values.graphics_api.GetValue() == Settings::GraphicsAPI::Vulkan &&
++        Settings::values.use_hw_shader.GetValue() && !debug_context) {
++        // Keep the already-accounted GPU work and reset transient hints for the next batch.
++        rasterizer->NoteDrawOverwrites(false, false);
++        if (own_pixel_units != 0) {
++            rasterizer->NoteDrawReadsOwnPixel(0);
++        }
++        return;
++    }
++
+     CITRA_FRAME_DUMP("  draw: vertex shading on the CPU");
+     CITRA_TRACE_COUNT(SwDraws);
+     CITRA_TRACE_COUNT_N(SwVertices, regs.internal.pipeline.num_vertices);
+--- a/src/video_core/rasterizer_cache/rasterizer_cache.h
++++ b/src/video_core/rasterizer_cache/rasterizer_cache.h
+@@ -23,6 +23,7 @@
+ #include "video_core/rasterizer_cache/rasterizer_cache_base.h"
+ #include "video_core/rasterizer_cache/surface_base.h"
+ #include "video_core/renderer_base.h"
++#include "video_core/rocknix_low_spec.h"
+ #include "video_core/skull_profiles.h"
+ #include "video_core/texture/texture_decode.h"
+ 
+@@ -2869,6 +2870,12 @@
+         // If the CPU is invalidating this region we want to remove it
+         // to (likely) mark the memory pages as uncached
+         if (!region_owner_id && size <= 8) {
++            if (VideoCore::RocknixLowSpec::SkipCpuWrite() &&
++                Settings::values.graphics_api.GetValue() == Settings::GraphicsAPI::Vulkan) {
++                // Do not flush or evict the whole surface for this small CPU write.
++                // Outside this callback, the normal CPU write bookkeeping still runs.
++                return;
++            }
+             WriteBack(surface.addr, surface.size, surface_id);
+             remove_surfaces.push_back(surface_id);
+             return;
+--- /dev/null
++++ b/src/video_core/rocknix_low_spec.h
+@@ -0,0 +1,29 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// Experimental options based on Citra MMJ's draw and cache heuristics.
++#pragma once
++
++#include <cstdlib>
++
++namespace VideoCore::RocknixLowSpec {
++
++inline bool IsEnabled(const char* name) {
++#if defined(__linux__) && defined(__aarch64__) && !defined(__ANDROID__)
++    const char* value = std::getenv(name);
++    return value && value[0] == '1' && value[1] == '\0';
++#else
++    (void)name;
++    return false;
++#endif
++}
++
++inline bool SkipSlowDraw() {
++    static const bool enabled = IsEnabled("AZAHAR_RF_SKIP_SLOW_DRAW");
++    return enabled;
++}
++
++inline bool SkipCpuWrite() {
++    static const bool enabled = IsEnabled("AZAHAR_RF_SKIP_CPU_WRITE");
++    return enabled;
++}
++
++} // namespace VideoCore::RocknixLowSpec

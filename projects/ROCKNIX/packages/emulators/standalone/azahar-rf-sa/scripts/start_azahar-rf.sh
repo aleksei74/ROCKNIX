@@ -166,11 +166,12 @@ if [ "${LSFG_ENABLE}" = "1" ] && [ "${RENDERER:-2}" = "2" ] &&
 fi
 # END AZAHAR_RF_LSFG
 
-# Game-scoped, default off. RF checks runner startup and sandbox availability.
+# NCE is default on SM6115; per-game JIT remains available.
 unset ROCKNIX_AZAHAR_RF_NCE
-if [ "$(get_setting linux_nce "${PLATFORM}" "${GAME}")" = "1" ] &&
-   [ -x /usr/libexec/azahar-rf/nce-runner ]; then
-  export ROCKNIX_AZAHAR_RF_NCE=1
+if [ "${HW_DEVICE:-}" = "SM6115" ] && [ -x /usr/libexec/azahar-rf/nce-runner ]; then
+  case "$(get_setting linux_nce "${PLATFORM}" "${GAME}")" in
+    ""|auto|1) export ROCKNIX_AZAHAR_RF_NCE=1 ;;
+  esac
 fi
 
 unset AZAHAR_RF_SKIP_DUPLICATE_PRESENTS
@@ -182,6 +183,23 @@ if [ "${RENDERER:-2}" = "2" ]; then
       0) export AZAHAR_RF_SKIP_DUPLICATE_PRESENTS=0 ;;
       1) export AZAHAR_RF_SKIP_DUPLICATE_PRESENTS=1 ;;
     esac
+  fi
+fi
+
+# Keep these independent, default off, and limited to the requested hardware.
+unset AZAHAR_RF_SKIP_SLOW_DRAW AZAHAR_RF_SKIP_CPU_WRITE AZAHAR_RF_SKIP_TEXTURE_COPY
+if [ "${RENDERER:-2}" = "2" ] &&
+   { [ "${HW_DEVICE:-}" = "SM6115" ] ||
+     [ "${QUIRK_DEVICE:-}" = "Anbernic RG DS" ] ||
+     [ "${QUIRK_DEVICE:-}" = "Anbernic RG DS Plus" ]; }; then
+  if [ "$(get_setting azahar_rf_skip_slow_draw "${PLATFORM}" "${GAME}")" = "1" ]; then
+    export AZAHAR_RF_SKIP_SLOW_DRAW=1
+  fi
+  if [ "$(get_setting azahar_rf_skip_cpu_write "${PLATFORM}" "${GAME}")" = "1" ]; then
+    export AZAHAR_RF_SKIP_CPU_WRITE=1
+  fi
+  if [ "$(get_setting azahar_rf_skip_texture_copy "${PLATFORM}" "${GAME}")" = "1" ]; then
+    export AZAHAR_RF_SKIP_TEXTURE_COPY=1
   fi
 fi
 
