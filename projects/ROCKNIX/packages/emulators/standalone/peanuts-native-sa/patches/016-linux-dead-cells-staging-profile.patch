@@ -1,0 +1,95 @@
+diff --git a/dm/gfx/vk_android/vka_lowram.h b/dm/gfx/vk_android/vka_lowram.h
+--- a/dm/gfx/vk_android/vka_lowram.h
++++ b/dm/gfx/vk_android/vka_lowram.h
+@@ -27,6 +27,10 @@
+     return idle && (size > vklr_scratch_block(low) || kept + size > vklr_scratch_budget(low));
+ }
+ static inline double vklr_zshare_min(int low, int botw) { return low && botw ? 32.0 : 4.0; }
++static inline int vklr_staging_low(int low, const char *id, int fast) {
++    return low && !(fast && id && !strcmp(id, "0100646009FBE000"));
++}
++int vka_rocknix_staging_lowram(void);
+ int vka_rocknix_lowram(void);         // Linux host, at most 4 GiB RAM (DM_VK_ROCKNIX_LOW_RAM overrides)
+ int vka_low_ram(void);                 // the predicate, decided once (vka_tex.c)
+ int vka_low_ram_place_part_mb(void);   // the profile's low_ram_place_part_mb where the keys apply, else 0
+diff --git a/dm/gfx/vk_android/vka_tex.c b/dm/gfx/vk_android/vka_tex.c
+--- a/dm/gfx/vk_android/vka_tex.c
++++ b/dm/gfx/vk_android/vka_tex.c
+@@ -1813,6 +1813,14 @@
+     return 0;
+ #endif
+ }
++int vka_rocknix_staging_lowram(void) {
++    int low = vka_rocknix_lowram();
++#ifdef NX_LINUX
++    return vklr_staging_low(low, DM_GAME_ID, VKA_ENV("DM_VK_DEADCELLS_FAST_STAGING", 0) == 1);
++#else
++    return low;
++#endif
++}
+ static vktl_cfg img_cfg(void) {
+     vktl_cfg c = vktl_cfg_default();
+     c.mb = VKA_ENV("DM_VK_IMG_RESERVE_MB", 0);
+diff --git a/dm/gfx/vk_android/vka_dev.c b/dm/gfx/vk_android/vka_dev.c
+--- a/dm/gfx/vk_android/vka_dev.c
++++ b/dm/gfx/vk_android/vka_dev.c
+@@ -1014,7 +1014,7 @@
+ // Kept, every block stayed for the process's life: Mario Kart World 1.8.0's boot uploads (levels of up to 144 MiB, each in a block of its size) left 1.4 GB of scratch
+ // before its first frame, and the phone's low-memory killer stopped it
+ static void sblk_trim(uint64_t done, uint64_t udone) {
+-    int low = vka_rocknix_lowram();
++    int low = vka_rocknix_staging_lowram();
+     VkDeviceSize idle = 0, freed = 0;
+     for (sblk **pp = &g_busy; *pp;) {
+         sblk *b = *pp;
+@@ -1042,7 +1042,7 @@
+         for (sblk **pp = &g_busy; *pp; pp = &(*pp)->next) if ((*pp)->size >= n && sblk_idle(*pp, done, udone) && (!best || (*pp)->size < (*best)->size)) best = pp;
+         b = NULL; if (best) { b = *best; *best = b->next; }
+         sblk_trim(done, udone);
+-        VkDeviceSize standard = vklr_scratch_block(vka_rocknix_lowram());
++        VkDeviceSize standard = vklr_scratch_block(vka_rocknix_staging_lowram());
+         if (!b) b = sblk_new(n > standard ? (n + 0xFFFF) & ~(VkDeviceSize)0xFFFF : standard);
+         if (!b) { pthread_mutex_unlock(&g_smu); return 0; }
+         b->used = 0; b->up = c; b->next = g_open[c]; g_open[c] = b; o = 0;
+@@ -1056,7 +1056,7 @@
+     pthread_mutex_lock(&g_smu);
+     while (g_open[c]) { sblk *b = g_open[c]; g_open[c] = b->next; b->fence = value; b->next = g_busy; g_busy = b; }
+     if (c) { g_ubytes = 0; sblk_trim(vka_done(), up_done()); }   // (normally submission blocks are trimmed at a miss only, to avoid churn)
+-    else if (vka_rocknix_lowram()) {
++    else if (vka_rocknix_staging_lowram()) {
+         static unsigned retires;
+         if (!(++retires & 31) && atomic_load(&g_scratch_bytes) > vklr_scratch_budget(1))
+             sblk_trim(vka_done(), up_done());
+@@ -1128,7 +1128,7 @@
+ VkCommandBuffer vka_up_point(VkCommandBuffer cb) {
+     if (g_ui < 0 || cb != g_ub[g_ui].cb) return cb;
+     pthread_mutex_lock(&g_smu); VkDeviceSize n = g_ubytes; pthread_mutex_unlock(&g_smu);
+-    double mb = VKA_ENVF("DM_VK_UPLOAD_BATCH_MB", vka_rocknix_lowram() ? 32.0 : 64.0);
++    double mb = VKA_ENVF("DM_VK_UPLOAD_BATCH_MB", vka_rocknix_staging_lowram() ? 32.0 : 64.0);
+     if ((double)n < mb * 1048576.0) return cb;
+     vka_up_flush();
+     VkCommandBuffer nb = vka_up_begin(); return nb ? nb : up_fallback();
+@@ -1165,7 +1165,7 @@
+ // replay thread holds no lock (vka_tex_get after the table lock, chunk, the commit): the present and other threads that take the image table do not wait for the GPU
+ void vka_up_throttle(void) {
+     if (!g_utl) return;
+-    double cap = VKA_ENVF("DM_VK_UPLOAD_INFLIGHT_MB", vka_rocknix_lowram() ? 128.0 : 256.0) * 1048576.0;
++    double cap = VKA_ENVF("DM_VK_UPLOAD_INFLIGHT_MB", vka_rocknix_staging_lowram() ? 128.0 : 256.0) * 1048576.0;
+     for (;;) {
+         uint64_t udone = up_done(), oldest = UINT64_MAX; VkDeviceSize fl = 0;
+         pthread_mutex_lock(&g_smu);
+diff --git a/dm/host/tests/t_android_lowram.c b/dm/host/tests/t_android_lowram.c
+--- a/dm/host/tests/t_android_lowram.c
++++ b/dm/host/tests/t_android_lowram.c
+@@ -45,6 +45,11 @@
+     CHECK(vklr_scratch_trim(1, 1, 8 * MIB, 32 * MIB), "idle cache over budget");
+     CHECK(vklr_scratch_trim(1, 1, 16 * MIB, 0) && !vklr_scratch_trim(0, 1, 16 * MIB, 0), "large idle block trimmed only by low RAM policy");
+     CHECK(vklr_zshare_min(1, 1) == 32.0 && vklr_zshare_min(0, 1) == 4.0 && vklr_zshare_min(1, 0) == 4.0, "BOTW small zero-shared images only");
++    CHECK(vklr_staging_low(1, "0100646009FBE000", 0), "Dead Cells defaults to low RAM staging");
++    CHECK(!vklr_staging_low(1, "0100646009FBE000", 1), "Dead Cells fast staging opt-in");
++    CHECK(vklr_staging_low(1, "01007EF00011E000", 1), "other titles keep low RAM staging");
++    CHECK(vklr_staging_low(1, NULL, 1), "missing profile keeps low RAM staging");
++    CHECK(!vklr_staging_low(0, "0100646009FBE000", 1), "normal RAM staging unchanged");
+     if (!fails) printf("t_android_lowram: ok\n");
+     return fails != 0;
+ }
