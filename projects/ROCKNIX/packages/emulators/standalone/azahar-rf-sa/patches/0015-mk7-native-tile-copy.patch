@@ -1,0 +1,211 @@
+diff --git a/src/video_core/rasterizer_cache/rasterizer_cache.h b/src/video_core/rasterizer_cache/rasterizer_cache.h
+index 152b349..d835b0c 100644
+--- a/src/video_core/rasterizer_cache/rasterizer_cache.h
++++ b/src/video_core/rasterizer_cache/rasterizer_cache.h
+@@ -4,6 +4,9 @@
+ 
+ #pragma once
+ 
++#include <atomic>
++#include <cstdlib>
++#include <string_view>
+ #include <type_traits>
+ #include <boost/container/small_vector.hpp>
+ #include <boost/range/iterator_range.hpp>
+@@ -550,6 +553,105 @@ bool RasterizerCache<T>::AccelerateTextureCopy(const Pica::DisplayTransferConfig
+ 
+     const auto [src_surface_id, src_subrect] = GetTexCopySurface(src_params);
+     if (!src_surface_id) {
++        // For the tested Mario Kart 7 title on SM6115: a gapless, whole-tile run may wrap the source
++        // row without being one rectangle. Keep the usual reject/fallback for
++        // anything not provably one GPU owner and two matching color rectangles.
++        if constexpr (requires(Runtime& r, Surface& s, const Common::Rectangle<u32>& band,
++                               const std::array<TextureCopy, 2>& pieces) {
++                          r.CopyNativeTileRun(s, s, band, pieces);
++                      }) {
++            static const bool enabled = [] {
++                const char* value = std::getenv("AZAHAR_RF_MK7_GPU_COPY");
++                return value && std::string_view(value) == "1";
++            }();
++            if (enabled && skull_title_id == 0x0004000000030A00ULL &&
++                copy_size == 128 * 1024 && input_gap == 0 && output_gap == 0 &&
++                config.texture_copy.input_gap.Value() == 0 &&
++                config.texture_copy.output_gap.Value() == 0) {
++                const auto attempt = [&]() -> const char* {
++                    constexpr u32 tile = 8, tile_bytes = tile * tile * 2;
++                    const PAddr da = config.GetPhysicalOutputAddress();
++                    if (src_params.addr < Memory::VRAM_PADDR ||
++                        da < Memory::VRAM_PADDR || da > Memory::VRAM_PADDR_END - copy_size ||
++                        src_params.addr > Memory::VRAM_PADDR_END - copy_size ||
++                        (da % tile_bytes) != 0 || ScreenOfBuffer(da) >= 0 ||
++                        (da < src_params.end && src_params.addr < da + copy_size)) {
++                        return "address";
++                    }
++                    const SurfaceInterval interval = src_params.GetInterval();
++                    const auto owner = dirty_regions.find(interval);
++                    if (owner == dirty_regions.end() || !owner->second ||
++                        !boost::icl::contains(owner->first, interval)) {
++                        return "ownership";
++                    }
++                    const SurfaceId sid = owner->second;
++                    const SurfaceParams src = slot_surfaces[sid];
++                    if (!src.is_tiled || src.levels != 1 || src.type != SurfaceType::Color ||
++                        src.texture_type != TextureType::Texture2D || src.sample_count != 1 ||
++                        src.half_scale_x || src.half_scale_y || src.width != src.stride ||
++                        src.width == 0 || src.width % tile != 0 || src.height % tile != 0 ||
++                        src.GetFormatBpp() != 16 || src.addr > src_params.addr ||
++                        src.end < src_params.end ||
++                        !slot_surfaces[sid].IsRegionValid(interval)) {
++                        return "source_layout";
++                    }
++                    const u32 delta = src_params.addr - src.addr;
++                    const u32 tiles_wide = src.width / tile;
++                    const u32 row_bytes = tiles_wide * tile_bytes;
++                    if (delta % tile_bytes || copy_size % row_bytes) {
++                        return "partial_tile";
++                    }
++                    const u32 col = delta / tile_bytes % tiles_wide;
++                    const u32 row = delta / row_bytes;
++                    const u32 rows = copy_size / row_bytes;
++                    if (col == 0 || row + rows + 1 > src.height / tile) {
++                        return "row_bounds";
++                    }
++                    SurfaceParams dst;
++                    dst.addr = da;
++                    dst.width = dst.stride = src.width;
++                    dst.height = rows * tile;
++                    dst.is_tiled = true;
++                    dst.pixel_format = src.pixel_format;
++                    dst.UpdateParams();
++                    const auto did = GetSurface(dst, ScaleMatch::Exact, false);
++                    if (!did || did == sid) {
++                        return "destination";
++                    }
++                    const u32 h = dst.height;
++                    const u32 seam = (tiles_wide - col) * tile;
++                    const u32 band_y = src.height - (row + rows + 1) * tile;
++                    const Common::Rectangle<u32> band{0, band_y + h + tile, src.width,
++                                                      band_y};
++                    const std::array pieces{
++                        TextureCopy{.src_offset = {col * tile, band_y + tile},
++                                    .dst_offset = {0, 0},
++                                    .extent = {seam, h}},
++                        TextureCopy{.src_offset = {0, band_y},
++                                    .dst_offset = {seam, 0},
++                                    .extent = {col * tile, h}},
++                    };
++                    if (!runtime.CopyNativeTileRun(slot_surfaces[sid], slot_surfaces[did],
++                                                   band, pieces)) {
++                        return "vulkan_format_or_scale";
++                    }
++                    NoteCopiedOut(interval, -1);
++                    InvalidateRegion(dst.addr, dst.size, did);
++                    return nullptr;
++                };
++                const char* failure = attempt();
++                static std::atomic<bool> reported_ok{false}, reported_no{false};
++                if (!failure) {
++                    if (!reported_ok.exchange(true, std::memory_order_relaxed)) {
++                        LOG_INFO(HW_GPU, "MK7_GPU_COPY native tile run accelerated");
++                    }
++                    return true;
++                }
++                if (!reported_no.exchange(true, std::memory_order_relaxed)) {
++                    LOG_INFO(HW_GPU, "MK7_GPU_COPY fallback: {}", failure);
++                }
++            }
++        }
+         return false;
+     }
+ 
+diff --git a/src/video_core/renderer_vulkan/vk_texture_runtime.cpp b/src/video_core/renderer_vulkan/vk_texture_runtime.cpp
+index 64256c2..051287d 100644
+--- a/src/video_core/renderer_vulkan/vk_texture_runtime.cpp
++++ b/src/video_core/renderer_vulkan/vk_texture_runtime.cpp
+@@ -1025,6 +1025,69 @@ bool TextureRuntime::CopyTextures(Surface& source, Surface& dest,
+     return true;
+ }
+ 
++bool TextureRuntime::CopyNativeTileRun(Surface& source, Surface& dest,
++                                       const Common::Rectangle<u32>& source_band,
++                                       const std::array<VideoCore::TextureCopy, 2>& pieces) {
++    if (&source == &dest || source.IsCustom() || dest.IsCustom() ||
++        dest.IsScaled() || dest.current != Type::Base ||
++        dest.sample_count != 1 || source.sample_count != 1 ||
++        source.Aspect() != vk::ImageAspectFlagBits::eColor ||
++        dest.Aspect() != vk::ImageAspectFlagBits::eColor ||
++        source.pixel_format != dest.pixel_format || source.traits.native != dest.traits.native ||
++        source.traits.needs_conversion || dest.traits.needs_conversion ||
++        (source.IsScaled() && (!source.traits.blit_support ||
++                               source.current != Type::Scaled)) ||
++        (!source.IsScaled() && source.current != Type::Base)) {
++        return false;
++    }
++
++    const auto src_extent = source.ImageExtent(Type::Base);
++    const auto dst_extent = dest.ImageExtent(Type::Base);
++    if (source_band.right > src_extent.width || source_band.top > src_extent.height ||
++        source.handles[Type::Base].image == dest.RawImage()) {
++        return false;
++    }
++    boost::container::small_vector<vk::ImageCopy, 2> copies;
++    for (const auto& piece : pieces) {
++        const auto& s = piece.src_offset;
++        const auto& d = piece.dst_offset;
++        const auto& e = piece.extent;
++        if (s.x < source_band.left || s.y < source_band.bottom ||
++            s.x + e.width > source_band.right || s.y + e.height > source_band.top ||
++            d.x + e.width > dst_extent.width || d.y + e.height > dst_extent.height) {
++            return false;
++        }
++        constexpr auto color = vk::ImageAspectFlagBits::eColor;
++        copies.push_back(vk::ImageCopy{
++            .srcSubresource = {color, 0, 0, 1},
++            .srcOffset = {static_cast<s32>(s.x), static_cast<s32>(s.y), 0},
++            .dstSubresource = {color, 0, 0, 1},
++            .dstOffset = {static_cast<s32>(d.x), static_cast<s32>(d.y), 0},
++            .extent = {e.width, e.height, 1},
++        });
++    }
++    renderpass_cache.EndRendering();
++    dest.NoteAllWritten();
++    // Resolve any queued producers before the nearest downscale, as Download does.
++    (void)source.Image();
++    if (source.IsScaled()) {
++        source.BlitScale(VideoCore::TextureBlit{
++                             .src_rect = source.Scaling().Rect(source_band),
++                             .dst_rect = source_band,
++                         }, false);
++    }
++    const RecordParams params{
++        .aspect = vk::ImageAspectFlagBits::eColor,
++        .pipeline_flags = source.PipelineStageFlags() | dest.PipelineStageFlags(),
++        .src_access = source.AccessFlags(),
++        .dst_access = dest.AccessFlags(),
++        .src_image = source.Image(Type::Base),
++        .dst_image = dest.Image(),
++    };
++    RecordCopies(scheduler, params, std::move(copies));
++    return true;
++}
++
+ namespace {
+ 
+ void RecordCopies(Scheduler& scheduler, const RecordParams& params,
+diff --git a/src/video_core/renderer_vulkan/vk_texture_runtime.h b/src/video_core/renderer_vulkan/vk_texture_runtime.h
+index 5cc67f2..174bb7e 100644
+--- a/src/video_core/renderer_vulkan/vk_texture_runtime.h
++++ b/src/video_core/renderer_vulkan/vk_texture_runtime.h
+@@ -226,6 +226,12 @@ public:
+     bool CopyTextures(Surface& source, Surface& dest,
+                       std::span<const VideoCore::TextureCopy> copies);
+ 
++    // Copy in console-resolution pixels, using the usual download-side nearest
++    // downscale but keeping the packed color data in device memory.
++    bool CopyNativeTileRun(Surface& source, Surface& dest,
++                           const Common::Rectangle<u32>& source_band,
++                           const std::array<VideoCore::TextureCopy, 2>& pieces);
++
+     bool CopyTextures(Surface& source, Surface& dest, const VideoCore::TextureCopy& copy) {
+         return CopyTextures(source, dest, std::array{copy});
+     }

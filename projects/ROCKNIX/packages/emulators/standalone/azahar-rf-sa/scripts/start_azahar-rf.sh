@@ -186,6 +186,13 @@ if [ "${RENDERER:-2}" = "2" ]; then
   fi
 fi
 
+# Lossless native tile copy for the tested MK7 title on Duo Lite only.
+# The emulator also checks title ID and source/destination surface ownership.
+unset AZAHAR_RF_MK7_GPU_COPY
+if [ "${HW_DEVICE:-}" = "SM6115" ] && [ "${RENDERER:-2}" = "2" ]; then
+  export AZAHAR_RF_MK7_GPU_COPY=1
+fi
+
 # Keep these independent, default off, and limited to the requested hardware.
 unset AZAHAR_RF_SKIP_SLOW_DRAW AZAHAR_RF_SKIP_CPU_WRITE AZAHAR_RF_SKIP_TEXTURE_COPY
 if [ "${RENDERER:-2}" = "2" ] &&
