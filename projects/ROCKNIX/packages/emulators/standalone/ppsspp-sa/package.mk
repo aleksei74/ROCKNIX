@@ -9,6 +9,10 @@ PKG_VERSION="d357e6a32934800d3d80b49f910a603e1b069751" # v1.20.3
 CHEAT_DB_VERSION="dda4bf5e2d4f4980ded2459c8e0095b59978caf8" # Update cheat.db (30/03/2026)
 PKG_LICENSE="GPLv2"
 PKG_DEPENDS_TARGET="toolchain libzip SDL2 zlib"
+if [ "${DEVICE}" = "SM6115" ]; then
+  PKG_VERSION="30ac244e064748164c2ea4a135a597761aa1ab63" # v2.0
+  PKG_DEPENDS_TARGET="toolchain libzip SDL3 SDL3_ttf zlib"
+fi
 PKG_LONGDESC="PPSSPPDL"
 
 
@@ -93,7 +97,11 @@ makeinstall_target() {
   #cp PPSSPPSDL ${INSTALL}/usr/bin/ppsspp
   cp PPSSPPGold ${INSTALL}/usr/bin/ppsspp
   chmod 0755 ${INSTALL}/usr/bin/*
-  ln -sf /storage/.config/ppsspp/assets ${INSTALL}/usr/bin/assets
+  if [ "${DEVICE}" = "SM6115" ]; then
+    ln -sf /usr/config/ppsspp/assets ${INSTALL}/usr/bin/assets
+  else
+    ln -sf /storage/.config/ppsspp/assets ${INSTALL}/usr/bin/assets
+  fi
   mkdir -p ${INSTALL}/usr/config/ppsspp/PSP/SYSTEM
   cp -r `find . -name "assets" | xargs echo` ${INSTALL}/usr/config/ppsspp/
   cp -rf ${PKG_DIR}/config/* ${INSTALL}/usr/config/ppsspp/
@@ -101,7 +109,9 @@ makeinstall_target() {
   then
     cp ${PKG_DIR}/sources/${DEVICE}/* ${INSTALL}/usr/config/ppsspp/PSP/SYSTEM
   fi
-  rm ${INSTALL}/usr/config/ppsspp/assets/gamecontrollerdb.txt
+  if [ "${DEVICE}" != "SM6115" ]; then
+    rm ${INSTALL}/usr/config/ppsspp/assets/gamecontrollerdb.txt
+  fi
   #ln -sf NotoSansJP-Regular.ttf ${INSTALL}/usr/config/ppsspp/assets/Roboto-Condensed.ttf
 
   cp -f ${PKG_DIR}/fonts/* ${INSTALL}/usr/config/ppsspp/assets/
@@ -112,4 +122,7 @@ makeinstall_target() {
 
 post_install() {
   sed -e "s/@GRENDERER@/${GRENDERER}/g" -i ${INSTALL}/usr/bin/start_ppsspp.sh
+  if [ "${DEVICE}" = "SM6115" ]; then
+    sed -i 's/ppsspp --pause-menu-exit/ppsspp --fullscreen --pause-menu-exit/' ${INSTALL}/usr/bin/start_ppsspp.sh
+  fi
 }
