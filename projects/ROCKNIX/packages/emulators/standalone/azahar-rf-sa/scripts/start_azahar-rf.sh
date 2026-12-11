@@ -114,6 +114,45 @@ set_profile_override fire_emblem_ghosting AZAHAR_RF_FIRE_EMBLEM_GHOSTING
 set_profile_override loveplus_render_profile AZAHAR_RF_LOVEPLUS_RENDER_PROFILE
 set_profile_override abyss_dialogue_timing AZAHAR_RF_ABYSS_DIALOGUE_TIMING
 
+get_sgsr_setting() {
+  local key line value data
+  value=$(get_setting "$1" "${PLATFORM}" "${GAME}")
+  if [ -n "$value" ]; then
+    printf '%s\n' "$value"
+    return
+  fi
+
+  # Some Bash versions shadow BASH_REMATCH in the common settings reader.
+  [ -r "${J_CONF:-}" ] || return 0
+  data=$(<"${J_CONF}")
+  local -a keys=()
+  [ -z "${GAME}" ] || keys+=("${PLATFORM}[\"${GAME}\"].$1")
+  [ -z "${PLATFORM}" ] || keys+=("${PLATFORM}.$1")
+  keys+=("system.$1" "$1" "global.$1")
+  for key in "${keys[@]}"; do
+    while IFS= read -r line; do
+      if [[ "$line" == "$key="* && -n "${line#*=}" ]]; then
+        printf '%s\n' "${line#*=}"
+        return
+      fi
+    done <<< "$data"
+  done
+}
+
+unset AZAHAR_RF_SCREEN_UPSCALING AZAHAR_RF_SCREEN_UPSCALING_SHARPNESS AZAHAR_RF_SCREEN_UPSCALING_BOTTOM
+SGSR_MODE=$(get_sgsr_setting azahar_rf_screen_upscaling)
+case "${SGSR_MODE}" in
+  0|1|2) export AZAHAR_RF_SCREEN_UPSCALING="${SGSR_MODE}" ;;
+esac
+SGSR_SHARPNESS=$(get_sgsr_setting azahar_rf_screen_upscaling_sharpness)
+case "${SGSR_SHARPNESS}" in
+  0|50|100|150|200) export AZAHAR_RF_SCREEN_UPSCALING_SHARPNESS="${SGSR_SHARPNESS}" ;;
+esac
+SGSR_BOTTOM=$(get_sgsr_setting azahar_rf_screen_upscaling_bottom)
+case "${SGSR_BOTTOM}" in
+  0|1) export AZAHAR_RF_SCREEN_UPSCALING_BOTTOM="${SGSR_BOTTOM}" ;;
+esac
+
 # BEGIN AZAHAR_RF_LSFG
 for lsfg_variable in ${!LSFGVK_@}; do
   unset "${lsfg_variable}"

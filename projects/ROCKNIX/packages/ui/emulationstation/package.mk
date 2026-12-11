@@ -123,6 +123,7 @@ EOF
   #Delete all vulkan options from es_features when vulkan is not present
   if [ ! "${VULKAN_SUPPORT}" = "yes" ]; then
     xmlstarlet ed --inplace -d '//choice[contains(@name, "vulkan")]' ${INSTALL}/usr/config/emulationstation/es_features.cfg
+    xmlstarlet ed --inplace -d '//emulator[@name="azahar-rf"]//feature[starts-with(@value, "azahar_rf_screen_upscaling")]' "${feature_cfg}"
   fi
 
   case "${DEVICE}" in
