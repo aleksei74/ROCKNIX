@@ -182,7 +182,7 @@
 	fan: fan {
 		compatible = "pwm-fan";
 		pwms = <&fan_pwm 0 20000>;
-		cooling-levels = <0 102 125 140 154 169 191>;
+		cooling-levels = <0 60 75 140 154 169 191>;
 		#cooling-cells = <2>;
 		fan-supply = <&vreg_fan>;
 
