@@ -9,7 +9,12 @@ PKG_LICENSE="OSS"
 PKG_SITE="http://www.mesa3d.org/"
 PKG_URL="https://gitlab.freedesktop.org/mesa/mesa/-/archive/mesa-${PKG_VERSION}/mesa-mesa-${PKG_VERSION}.tar.gz"
 case "${DEVICE}" in
-  SDM845|SM4450|SM6115|SM6450|SM8250|SM8550|SM8650|SM8750)
+  SM6115)
+    PKG_VERSION="26.3.2"
+    PKG_SHA256="a517285df253e605b5f5cb3ed600c2b2d44540e32ce46aa118d244bec89b103d"
+    PKG_URL="https://archive.mesa3d.org/mesa-${PKG_VERSION}.tar.xz"
+    ;;
+  SDM845|SM4450|SM6450|SM8250|SM8550|SM8650|SM8750)
     PKG_VERSION="26.3.0"
     PKG_SHA256="91d729aa68bb89e4ec857841300bbe922bcb3e52b1f97566ca83930d3b28343a"
     PKG_URL="https://archive.mesa3d.org/mesa-${PKG_VERSION}.tar.xz"
