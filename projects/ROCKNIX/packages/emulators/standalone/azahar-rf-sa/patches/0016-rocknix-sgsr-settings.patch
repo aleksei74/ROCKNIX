@@ -1,6 +1,8 @@
+diff --git a/src/citra_qt/configuration/config.cpp b/src/citra_qt/configuration/config.cpp
+index 6761b9e..ac82fc7 100644
 --- a/src/citra_qt/configuration/config.cpp
 +++ b/src/citra_qt/configuration/config.cpp
-@@ -557,6 +557,9 @@
+@@ -557,6 +557,9 @@ void QtConfig::ReadLayoutValues() {
      ReadGlobalSetting(Settings::values.swap_eyes_3d);
      ReadGlobalSetting(Settings::values.render_3d_which_display);
      ReadGlobalSetting(Settings::values.filter_mode);
@@ -10,7 +12,7 @@
      ReadGlobalSetting(Settings::values.pp_shader_name);
      ReadGlobalSetting(Settings::values.anaglyph_shader_name);
      ReadGlobalSetting(Settings::values.shader_preset);
-@@ -1165,6 +1168,9 @@
+@@ -1165,6 +1168,9 @@ void QtConfig::SaveLayoutValues() {
      WriteGlobalSetting(Settings::values.swap_eyes_3d);
      WriteGlobalSetting(Settings::values.render_3d_which_display);
      WriteGlobalSetting(Settings::values.filter_mode);
@@ -20,6 +22,8 @@
      WriteGlobalSetting(Settings::values.pp_shader_name);
      WriteGlobalSetting(Settings::values.anaglyph_shader_name);
      WriteGlobalSetting(Settings::values.shader_preset);
+diff --git a/src/video_core/renderer_vulkan/renderer_vulkan.cpp b/src/video_core/renderer_vulkan/renderer_vulkan.cpp
+index d9a6005..3ce7533 100644
 --- a/src/video_core/renderer_vulkan/renderer_vulkan.cpp
 +++ b/src/video_core/renderer_vulkan/renderer_vulkan.cpp
 @@ -3,9 +3,11 @@
@@ -34,11 +38,10 @@
  #include "common/assert.h"
  #include "common/diagnostics.h"
  #include "common/hash.h"
-@@ -54,6 +56,36 @@
- MICROPROFILE_DEFINE(Vulkan_RenderFrame, "Vulkan", "Render Frame", MP_RGB(128, 128, 64));
+@@ -55,6 +57,36 @@ MICROPROFILE_DEFINE(Vulkan_RenderFrame, "Vulkan", "Render Frame", MP_RGB(128, 12
  
  namespace Vulkan {
-+
+ 
 +static int ReadUpscalingOverride(const char* key, int max_value) {
 +    const char* value = std::getenv(key);
 +    if (!value || !*value) {
@@ -68,10 +71,11 @@
 +    static const int bottom = ReadUpscalingOverride("AZAHAR_RF_SCREEN_UPSCALING_BOTTOM", 1);
 +    return bottom < 0 ? Settings::values.screen_upscaling_bottom.GetValue() : bottom != 0;
 +}
- 
++
  struct ScreenRectVertex {
      ScreenRectVertex() = default;
-@@ -528,7 +560,7 @@
+     ScreenRectVertex(float x, float y, float u, float v)
+@@ -527,7 +559,7 @@ void RendererVulkan::PrepareDraw(Frame* frame, const Layout::FramebufferLayout&
      // or a 3D mode takes the place of the upscalers, see ChoosePresentPipeline.)
      const bool linear =
          Settings::values.filter_mode.GetValue() ||
@@ -80,7 +84,7 @@
           current_pipeline == 0);
      const auto present_set = present_heap.Commit();
      for (u32 index = 0; index < screen_infos.size(); index++) {
-@@ -634,7 +666,7 @@
+@@ -633,7 +665,7 @@ void RendererVulkan::RenderToWindow(PresentWindow& window, const Layout::Framebu
      // Nor with a post-processing shader, which is written for the size the screens are shown at.
      // (The swapchain is made anew at the next image where it asks for another size.)
      const bool native =
@@ -88,8 +92,8 @@
 +        ScreenUpscalingMode() == Settings::ScreenUpscaling::Filter &&
          !Settings::values.use_integer_scaling.GetValue() &&
          layout.render_3d_mode == Settings::StereoRenderOption::Off &&
-         PipelineFor(layout.render_3d_mode) == 0 && !preset_runner->Active() &&
-@@ -1356,7 +1388,7 @@
+         PipelineFor(layout.render_3d_mode) == 0 && !preset_runner->Active();
+@@ -1352,7 +1384,7 @@ u32 RendererVulkan::ChoosePresentPipeline(u32 screen_id, float width, float heig
      draw_info.image_size =
          Common::MakeVec(image_width, image_height, 1.0f / image_width, 1.0f / image_height);
      draw_info.edge_sharpness =
@@ -98,7 +102,7 @@
      if (const u32 lcd_pipeline = LcdPipeline(screen_id); lcd_pipeline != 0) {
          return lcd_pipeline;
      }
-@@ -1365,9 +1397,9 @@
+@@ -1361,9 +1393,9 @@ u32 RendererVulkan::ChoosePresentPipeline(u32 screen_id, float width, float heig
      }
      const auto upscaling = Common::Diagnostics::ComparesWithoutUpscaling()
                                 ? Settings::ScreenUpscaling::Filter
@@ -110,7 +114,7 @@
          return current_pipeline;
      }
      // Only for a picture that is made larger: at its size, or smaller, there is nothing to add
-@@ -2231,8 +2263,8 @@
+@@ -2222,8 +2254,8 @@ void RendererVulkan::ReportGpuTime() {
               ms(reported_busy) / REPORT_VBLANKS,
               window_text(main_present_window, reported_draws[0], reported_copies[0]), second,
               GetResolutionScaleFactor().Factor(),

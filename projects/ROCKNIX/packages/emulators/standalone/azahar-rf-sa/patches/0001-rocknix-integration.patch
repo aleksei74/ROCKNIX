@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 9eeceb7..86d7e9d 100644
+index c85b7f6..c0a792f 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -151,6 +151,7 @@ CMAKE_DEPENDENT_OPTION(ENABLE_OPENGL "Enables the OpenGL renderer" ${DEFAULT_ENA
@@ -11,10 +11,10 @@ index 9eeceb7..86d7e9d 100644
  
  option(ENABLE_MICROPROFILE "Enables microprofile capabilities" OFF)
 diff --git a/CMakeModules/GenerateSettingKeys.cmake b/CMakeModules/GenerateSettingKeys.cmake
-index 62a98b5..d9d26df 100644
+index 0b7be5c..b2497ad 100644
 --- a/CMakeModules/GenerateSettingKeys.cmake
 +++ b/CMakeModules/GenerateSettingKeys.cmake
-@@ -109,6 +109,8 @@ foreach(KEY IN ITEMS
+@@ -110,6 +110,8 @@ foreach(KEY IN ITEMS
      "cardboard_y_shift"
      "filter_mode"
      "screen_upscaling"
@@ -23,7 +23,7 @@ index 62a98b5..d9d26df 100644
      "screen_upscaling_sharpness"
      "screen_upscaling_bottom"
      "screen_supersampling"
-@@ -116,11 +118,15 @@ foreach(KEY IN ITEMS
+@@ -117,11 +119,15 @@ foreach(KEY IN ITEMS
      "pp_shader_name"
      "anaglyph_shader_name"
      "shader_preset"
@@ -40,10 +40,10 @@ index 62a98b5..d9d26df 100644
      "enable_audio_stretching"
      "enable_realtime_audio"
 diff --git a/src/android/app/src/main/java/org/citra/citra_emu/features/settings/SettingKeys.kt b/src/android/app/src/main/java/org/citra/citra_emu/features/settings/SettingKeys.kt
-index e6e33c6..5d29d44 100644
+index 1618bd5..44e7895 100644
 --- a/src/android/app/src/main/java/org/citra/citra_emu/features/settings/SettingKeys.kt
 +++ b/src/android/app/src/main/java/org/citra/citra_emu/features/settings/SettingKeys.kt
-@@ -109,6 +109,9 @@ object SettingKeys {
+@@ -110,6 +110,9 @@ object SettingKeys {
      external fun preload_textures(): String
      external fun async_custom_loading(): String
      external fun disable_right_eye_render(): String
@@ -91,10 +91,10 @@ index d9a052d..5a156cb 100644
  
          fun from(key: String): BooleanSetting? =
 diff --git a/src/android/app/src/main/java/org/citra/citra_emu/features/settings/ui/SettingsFragmentPresenter.kt b/src/android/app/src/main/java/org/citra/citra_emu/features/settings/ui/SettingsFragmentPresenter.kt
-index fe7cd75..411790a 100644
+index 871e801..1b35a98 100644
 --- a/src/android/app/src/main/java/org/citra/citra_emu/features/settings/ui/SettingsFragmentPresenter.kt
 +++ b/src/android/app/src/main/java/org/citra/citra_emu/features/settings/ui/SettingsFragmentPresenter.kt
-@@ -1499,6 +1499,36 @@ class SettingsFragmentPresenter(
+@@ -1468,6 +1468,36 @@ class SettingsFragmentPresenter(
              )
  
              add(HeaderSetting(R.string.utility))
@@ -132,10 +132,10 @@ index fe7cd75..411790a 100644
                  SwitchSetting(
                      editingSettings,
 diff --git a/src/android/app/src/main/jni/config.cpp b/src/android/app/src/main/jni/config.cpp
-index 8cf9fae..68bc8bd 100644
+index dc00e25..d1f1cff 100644
 --- a/src/android/app/src/main/jni/config.cpp
 +++ b/src/android/app/src/main/jni/config.cpp
-@@ -294,6 +294,9 @@ void Config::ReadValues() {
+@@ -295,6 +295,9 @@ void Config::ReadValues() {
      ReadSetting("Storage", Settings::values.async_fs_operations);
  
      // Utility
@@ -145,7 +145,7 @@ index 8cf9fae..68bc8bd 100644
      ReadSetting("Utility", Settings::values.dump_textures);
      ReadSetting("Utility", Settings::values.custom_textures);
      ReadSetting("Utility", Settings::values.preload_textures);
-@@ -459,4 +462,4 @@ void Config::LoadPerGameConfig(u64 title_id) {
+@@ -460,4 +463,4 @@ void Config::LoadPerGameConfig(u64 title_id) {
  
      // Re-apply values so that per-game overrides (if any) take effect immediately.
      ReadValues();
@@ -153,10 +153,10 @@ index 8cf9fae..68bc8bd 100644
 \ No newline at end of file
 +}
 diff --git a/src/android/app/src/main/jni/default_ini.h b/src/android/app/src/main/jni/default_ini.h
-index b38008d..3935a54 100644
+index b213465..11f3ae3 100644
 --- a/src/android/app/src/main/jni/default_ini.h
 +++ b/src/android/app/src/main/jni/default_ini.h
-@@ -510,6 +510,21 @@ static const char* android_config_default_file_content = (BOOST_HANA_STRING(R"(
+@@ -511,6 +511,21 @@ static const char* android_config_default_file_content = (BOOST_HANA_STRING(R"(
  )") DECLARE_KEY(layouts_to_cycle) BOOST_HANA_STRING(R"(
  
  [Utility]
@@ -179,10 +179,10 @@ index b38008d..3935a54 100644
  # 0 (default): Off, 1: On
  )") DECLARE_KEY(dump_textures) BOOST_HANA_STRING(R"(
 diff --git a/src/android/app/src/main/res/values/strings.xml b/src/android/app/src/main/res/values/strings.xml
-index a286ef2..826604b 100644
+index 1760de9..3560fbd 100644
 --- a/src/android/app/src/main/res/values/strings.xml
 +++ b/src/android/app/src/main/res/values/strings.xml
-@@ -400,6 +400,12 @@
+@@ -437,6 +437,12 @@
      <string name="use_disk_shader_cache">Disk Shader Cache</string>
      <string name="use_disk_shader_cache_description">Reduce stuttering by storing and loading generated shaders to disk. It cannot be used without Enabling Hardware Shader.</string>
      <string name="utility">Utility</string>
@@ -1066,10 +1066,10 @@ index cb79621..543dda0 100644
  // Files in the directory returned by GetUserPath(UserPath::ConfigDir)
  #define EMU_CONFIG "emu.ini"
 diff --git a/src/common/file_util.cpp b/src/common/file_util.cpp
-index 652631d..a87b792 100644
+index 37fffc9..a21060d 100644
 --- a/src/common/file_util.cpp
 +++ b/src/common/file_util.cpp
-@@ -1024,7 +1024,7 @@ void SetUserPath(const std::string& path) {
+@@ -1067,7 +1067,7 @@ void SetUserPath(const std::string& path) {
      g_paths.emplace(UserPath::NANDDir, user_path + NAND_DIR DIR_SEP);
      g_paths.emplace(UserPath::SysDataDir, user_path + SYSDATA_DIR DIR_SEP);
      // TODO: Put the logs in a better location for each OS
@@ -1162,7 +1162,7 @@ index 310a93f..1f32a06 100644
  
      /// The smallest scale at which so many of the console's pixels take up so many host pixels,
 diff --git a/src/common/settings.cpp b/src/common/settings.cpp
-index 2e50a58..1630974 100644
+index a33aef7..38b5c25 100644
 --- a/src/common/settings.cpp
 +++ b/src/common/settings.cpp
 @@ -115,8 +115,11 @@ void LogSettings() {
@@ -1177,7 +1177,7 @@ index 2e50a58..1630974 100644
      log_setting("Renderer_ScreenUpscalingSharpness", values.screen_upscaling_sharpness.GetValue());
      log_setting("Renderer_ScreenUpscalingBottom", values.screen_upscaling_bottom.GetValue());
      log_setting("Renderer_ScreenSupersampling", values.screen_supersampling.GetValue());
-@@ -128,6 +131,9 @@ void LogSettings() {
+@@ -129,6 +132,9 @@ void LogSettings() {
      log_setting("Renderer_DelayGameRenderThreadUs", values.delay_game_render_thread_us.GetValue());
      log_setting("Renderer_Simulate3DSGPUTimings", values.simulate_3ds_gpu_timings.GetValue());
      log_setting("Renderer_DisableRightEyeRender", values.disable_right_eye_render.GetValue());
@@ -1187,7 +1187,7 @@ index 2e50a58..1630974 100644
      log_setting("Stereoscopy_Render3d", values.render_3d.GetValue());
      log_setting("Stereoscopy_Factor3d", values.factor_3d.GetValue());
      log_setting("Stereoscopy_Swap_Eyes", values.swap_eyes_3d.GetValue());
-@@ -267,6 +273,8 @@ void RestoreGlobalState(bool is_powered_on) {
+@@ -268,6 +274,8 @@ void RestoreGlobalState(bool is_powered_on) {
      values.factor_3d.SetGlobal(true);
      values.filter_mode.SetGlobal(true);
      values.screen_upscaling.SetGlobal(true);
@@ -1196,7 +1196,7 @@ index 2e50a58..1630974 100644
      values.screen_upscaling_sharpness.SetGlobal(true);
      values.screen_upscaling_bottom.SetGlobal(true);
      values.screen_supersampling.SetGlobal(true);
-@@ -274,10 +282,14 @@ void RestoreGlobalState(bool is_powered_on) {
+@@ -275,10 +283,14 @@ void RestoreGlobalState(bool is_powered_on) {
      values.pp_shader_name.SetGlobal(true);
      values.anaglyph_shader_name.SetGlobal(true);
      values.shader_preset.SetGlobal(true);
@@ -1212,7 +1212,7 @@ index 2e50a58..1630974 100644
  
  /// Gets the graphics API that should be used; not necessarily one set in settings
 diff --git a/src/common/settings.h b/src/common/settings.h
-index abc8710..9feed9f 100644
+index 3701215..def2bd3 100644
 --- a/src/common/settings.h
 +++ b/src/common/settings.h
 @@ -178,6 +178,17 @@ enum class ScreenUpscaling : u32 {
@@ -1247,7 +1247,7 @@ index abc8710..9feed9f 100644
      /// (resolution_factor). See VideoCore::RendererBase::GetBottomResolutionScaleFactor.
      SwitchableSetting<float, true> bottom_resolution_factor{0.f, 0.f, 18.f,
                                                              Keys::bottom_resolution_factor};
-@@ -699,6 +710,12 @@ struct Values {
+@@ -702,6 +713,12 @@ struct Values {
      SwitchableSetting<bool> filter_mode{true, Keys::filter_mode};
      SwitchableSetting<ScreenUpscaling> screen_upscaling{ScreenUpscaling::Filter,
                                                          Keys::screen_upscaling};
@@ -1260,7 +1260,7 @@ index abc8710..9feed9f 100644
      /// How much the upscalers sharpen, in percent. (Of Snapdragon Game Super Resolution 100 is half
      /// of its own default, and closer to a picture drawn at that size than that.)
      SwitchableSetting<u32, true> screen_upscaling_sharpness{100, 0, 200,
-@@ -714,15 +731,23 @@ struct Values {
+@@ -717,15 +734,23 @@ struct Values {
      SwitchableSetting<std::string> pp_shader_name{"None (builtin)", Keys::pp_shader_name};
      SwitchableSetting<std::string> anaglyph_shader_name{"Dubois (builtin)",
                                                          Keys::anaglyph_shader_name};
@@ -1287,10 +1287,10 @@ index abc8710..9feed9f 100644
      // Audio
      bool audio_muted;
 diff --git a/src/core/CMakeLists.txt b/src/core/CMakeLists.txt
-index 0861fe8..c65bc1f 100644
+index c8cc902..1b441d4 100644
 --- a/src/core/CMakeLists.txt
 +++ b/src/core/CMakeLists.txt
-@@ -66,6 +66,8 @@ add_library(citra_core STATIC EXCLUDE_FROM_ALL
+@@ -67,6 +67,8 @@ add_library(citra_core STATIC EXCLUDE_FROM_ALL
      file_sys/artic_cache.h
      file_sys/bundled_mods.cpp
      file_sys/bundled_mods.h
@@ -1299,7 +1299,7 @@ index 0861fe8..c65bc1f 100644
      file_sys/certificate.cpp
      file_sys/certificate.h
      file_sys/cia_container.cpp
-@@ -582,7 +584,8 @@ target_sources(citra_core PRIVATE
+@@ -592,7 +594,8 @@ target_sources(citra_core PRIVATE
      arm/nce/nce_support.cpp
      arm/nce/nce_support.h
  )
@@ -1715,7 +1715,7 @@ index 0000000..e1fa759
 +
 +} // namespace FileSys::FireEmblemProfiles
 diff --git a/src/core/loader/ncch.cpp b/src/core/loader/ncch.cpp
-index b08c924..576596c 100644
+index 7e48d07..1081d08 100644
 --- a/src/core/loader/ncch.cpp
 +++ b/src/core/loader/ncch.cpp
 @@ -12,11 +12,13 @@
@@ -1732,9 +1732,9 @@ index b08c924..576596c 100644
  #include "core/file_sys/ncch_container.h"
  #include "core/file_sys/patch.h"
  #include "core/file_sys/title_metadata.h"
-@@ -185,6 +187,11 @@ ResultStatus AppLoader_NCCH::LoadExec(std::shared_ptr<Kernel::Process>& process)
-         if (patch_result != ResultStatus::Success && patch_result != ResultStatus::ErrorNotUsed)
-             return patch_result;
+@@ -240,6 +242,11 @@ ResultStatus AppLoader_NCCH::LoadExec(std::shared_ptr<Kernel::Process>& process)
+             mod_applied = true;
+         }
  
 +        FileSys::FireEmblemProfiles::Apply(
 +            program_id, overlay_ncch->exheader_header.codeset_info.text.address, code,
@@ -1745,13 +1745,13 @@ index b08c924..576596c 100644
          // Loader::BootCode)
          const auto category_of_code = static_cast<Kernel::ResourceLimitCategory>(
 diff --git a/src/core/memory.cpp b/src/core/memory.cpp
-index fb437ff..1b6fe65 100644
+index bc2c0cc..b745dfb 100644
 --- a/src/core/memory.cpp
 +++ b/src/core/memory.cpp
-@@ -107,6 +107,9 @@ constexpr std::size_t HOST_VIEW_SMALL_GUARD = 16 * 1024 * 1024;
+@@ -114,6 +114,9 @@ constexpr std::size_t HOST_VIEW_SMALL_GUARD = 16 * 1024 * 1024;
  bool WantsHostMmu() {
  #if defined(__ANDROID__) && defined(__aarch64__)
-     return (Common::TraceMarkers::Experiments2() & Common::TraceMarkers::LegacyMemoryAccess) == 0;
+     return true;
 +#elif defined(__linux__) && defined(__aarch64__) && defined(CITRA_NCE)
 +    // The opt-in Linux NCE runner requires an fd-backed guest memory view.
 +    return Core::NCE::NativeExecutionWanted();
@@ -1759,7 +1759,7 @@ index fb437ff..1b6fe65 100644
      return false;
  #endif
 diff --git a/src/tests/CMakeLists.txt b/src/tests/CMakeLists.txt
-index 0e924dd..e05f95f 100644
+index e1ad988..7685ae5 100644
 --- a/src/tests/CMakeLists.txt
 +++ b/src/tests/CMakeLists.txt
 @@ -4,6 +4,7 @@ add_executable(tests
@@ -1769,17 +1769,17 @@ index 0e924dd..e05f95f 100644
 +    core/file_sys/fire_emblem_profiles.cpp
      core/file_sys/path_parser.cpp
      core/hle/kernel/hle_ipc.cpp
-     core/memory/memory.cpp
-@@ -15,7 +16,9 @@ add_executable(tests
-     audio_core/audio_fixures.h
-     audio_core/decoder_tests.cpp
+     core/memory/gpu_guard.cpp
+@@ -19,7 +20,9 @@ add_executable(tests
+     video_core/pica_policies.cpp
      video_core/pica_types.cpp
+     video_core/renderer_policies.cpp
 +    video_core/skull_profiles.cpp
      video_core/shader.cpp
 +    video_core/shader_preset_path.cpp
      video_core/surface_scale.cpp
+     video_core/work_rules.cpp
      audio_core/merryhime_3ds_audio/merry_audio/merry_audio.cpp
-     audio_core/merryhime_3ds_audio/merry_audio/merry_audio.h
 diff --git a/src/tests/core/file_sys/fire_emblem_profiles.cpp b/src/tests/core/file_sys/fire_emblem_profiles.cpp
 new file mode 100644
 index 0000000..da359dc
@@ -2423,10 +2423,10 @@ index cc81d99..c237c6e 100644
              "4.75 5");
  }
 diff --git a/src/video_core/CMakeLists.txt b/src/video_core/CMakeLists.txt
-index 5d56951..68d0418 100644
+index cb2ba76..6e30b9c 100644
 --- a/src/video_core/CMakeLists.txt
 +++ b/src/video_core/CMakeLists.txt
-@@ -78,6 +78,8 @@ add_library(video_core STATIC EXCLUDE_FROM_ALL
+@@ -91,6 +91,8 @@ add_library(video_core STATIC EXCLUDE_FROM_ALL
      right_eye_disabler.cpp
      right_eye_disabler.h
      shader/debug_data.h
@@ -2435,7 +2435,7 @@ index 5d56951..68d0418 100644
      shader/generator/glsl_fs_shader_gen.cpp
      shader/generator/glsl_fs_shader_gen.h
      shader/generator/glsl_shader_decompiler.cpp
-@@ -101,6 +103,8 @@ add_library(video_core STATIC EXCLUDE_FROM_ALL
+@@ -114,6 +116,8 @@ add_library(video_core STATIC EXCLUDE_FROM_ALL
      shader/shader_jit_a64_compiler.h
      shader/shader_jit_x64_compiler.cpp
      shader/shader_jit_x64_compiler.h
@@ -2445,10 +2445,10 @@ index 5d56951..68d0418 100644
      texture/etc1.h
      texture/texture_decode.cpp
 diff --git a/src/video_core/gpu.cpp b/src/video_core/gpu.cpp
-index f0c71d8..94572a3 100644
+index bf4c71b..8cc1f7a 100644
 --- a/src/video_core/gpu.cpp
 +++ b/src/video_core/gpu.cpp
-@@ -16,6 +16,7 @@
+@@ -18,6 +18,7 @@
  #include "common/hacks/hack_manager.h"
  #include "common/hitch_tracker.h"
  #include "common/microprofile.h"
@@ -2456,7 +2456,7 @@ index f0c71d8..94572a3 100644
  #include "common/settings.h"
  #include "common/thread.h"
  #include "common/trace_markers.h"
-@@ -31,6 +32,7 @@
+@@ -32,6 +33,7 @@
  #include "video_core/frame_liveness.h"
  #include "video_core/frame_state_dump.h"
  #include "video_core/gpu.h"
@@ -2464,7 +2464,7 @@ index f0c71d8..94572a3 100644
  #include "video_core/gpu_debugger.h"
  #include "video_core/gpu_impl.h"
  #include "video_core/pica/pica_core.h"
-@@ -38,6 +40,7 @@
+@@ -39,6 +41,7 @@
  #include "video_core/renderer_base.h"
  #include "video_core/renderer_software/sw_blitter.h"
  #include "video_core/right_eye_disabler.h"
@@ -2472,17 +2472,17 @@ index f0c71d8..94572a3 100644
  #include "video_core/video_core.h"
  #include "video_core/work_rules.h"
  #include "video_core/work_rules/repeated_eye_rule.h"
-@@ -1470,6 +1473,9 @@ void GPU::SetFreeCam(const std::array<f32, 16>& matrix, bool skip_2d) {
- 
+@@ -1718,6 +1721,9 @@ void GPU::SetFreeCam(const std::array<f32, 16>& matrix, bool skip_2d) {
  void GPU::ApplyPerProgramSettings(u64 program_ID) {
-     WaitIdle();
+     const IdleToken idle = WaitIdle();
+     ResetHeuristics(ResetReason::TitleSwitch, idle);
 +    skull_title_id = program_ID;
 +    skull_abyss_enabled = Common::ResolveProfileBool(
 +        "AZAHAR_RF_ABYSS_DIALOGUE_TIMING", Settings::values.abyss_dialogue_timing.GetValue());
      auto hack = Common::Hacks::hack_manager.GetHack(
          Common::Hacks::HackType::ACCURATE_MULTIPLICATION, program_ID);
      bool use_accurate_mul = Settings::values.shaders_accurate_mul.GetValue();
-@@ -1487,6 +1493,9 @@ void GPU::ApplyPerProgramSettings(u64 program_ID) {
+@@ -1735,6 +1741,9 @@ void GPU::ApplyPerProgramSettings(u64 program_ID) {
          }
      }
      impl->rasterizer->SetAccurateMul(use_accurate_mul);
@@ -2492,7 +2492,7 @@ index f0c71d8..94572a3 100644
      impl->pica.LoadWidePatch(program_ID);
  }
  
-@@ -1655,6 +1664,7 @@ void GPU::MemoryTransfer() {
+@@ -1903,6 +1912,7 @@ void GPU::MemoryTransfer() {
      // Whether a rule finds that it need not be done. What it reads and writes as memory: a
      // transfer reads as many rows as it puts out, each as long as the rows of its source are;
      // a copy reads and writes rows with gaps between them.
@@ -2500,7 +2500,7 @@ index f0c71d8..94572a3 100644
      bool left_out;
      {
          const PAddr input_start = config.GetPhysicalInputAddress();
-@@ -1673,6 +1683,10 @@ void GPU::MemoryTransfer() {
+@@ -1921,6 +1931,10 @@ void GPU::MemoryTransfer() {
              input_size = extent(config.texture_copy.input_width, config.texture_copy.input_gap);
              written = extent(config.texture_copy.output_width, config.texture_copy.output_gap);
          }
@@ -2511,7 +2511,7 @@ index f0c71d8..94572a3 100644
          left_out = work_rules->LeavesOutTransfer(TransferFacts{
              input_start, input_start + input_size, output_start, output_start + written, config});
      }
-@@ -1693,10 +1707,16 @@ void GPU::MemoryTransfer() {
+@@ -1941,10 +1955,16 @@ void GPU::MemoryTransfer() {
          if (left_out) {
              CITRA_FRAME_DUMP("  texcopy left out: {}", work_rules->LastWhy());
          } else if (!impl->rasterizer->AccelerateTextureCopy(config)) {
@@ -2532,31 +2532,21 @@ index f0c71d8..94572a3 100644
          }
          CITRA_FRAME_DUMP("texcopy end");
          delay = DelayGenerator::CalculateDelayNanoseconds(
-@@ -1800,6 +1820,9 @@ bool GPU::PacesAhead() {
-     // opening dream). So only the first kind is held to the VBlank.
-     static constexpr int PERIODS_AHEAD = 4;
-     render_pace.ahead_now = true;
-+    if (SkullProfiles::AbyssDisablesPacing(skull_title_id, skull_abyss_enabled)) {
-+        return false;
-+    }
-     return std::popcount(render_pace.ahead_history) >= PERIODS_AHEAD;
- }
- 
 diff --git a/src/video_core/gpu.h b/src/video_core/gpu.h
-index 229afe3..971b4bc 100644
+index 5dcb24d..2f0d045 100644
 --- a/src/video_core/gpu.h
 +++ b/src/video_core/gpu.h
-@@ -254,6 +254,10 @@ private:
-     };
-     RenderPace render_pace;
+@@ -244,6 +244,10 @@ private:
+     /// go before a state is made.
+     PacingPolicy render_pace;
  
 +    /// The exact title and Tales of the Abyss opt-in used by the bounded render profile.
 +    u64 skull_title_id{};
 +    bool skull_abyss_enabled{};
 +
  private:
-     /// A copy that finishes a second image for the top screen within this VBlank period has
-     /// come: whether its completion is held for the VBlank (RenderPace)
+     friend class FrameLiveness;
+     friend class RightEyeDisabler;
 diff --git a/src/video_core/host_shaders/CMakeLists.txt b/src/video_core/host_shaders/CMakeLists.txt
 index 6b59c2f..9f6b741 100644
 --- a/src/video_core/host_shaders/CMakeLists.txt
@@ -3277,43 +3267,19 @@ index 0000000..9020ef0
 +    color = vec4(c, 1.0);
 +}
 diff --git a/src/video_core/pica/pica_core.cpp b/src/video_core/pica/pica_core.cpp
-index 212ba3f..dddb573 100644
+index 17e32ab..4c5bbb9 100644
 --- a/src/video_core/pica/pica_core.cpp
 +++ b/src/video_core/pica/pica_core.cpp
-@@ -34,6 +34,7 @@
- #include "video_core/pica/pica_core.h"
+@@ -37,6 +37,7 @@
+ #include "video_core/pica/pica_debug.h"
  #include "video_core/pica/used_of_light.h"
  #include "video_core/pica/vertex_loader.h"
 +#include "video_core/rocknix_low_spec.h"
  #include "video_core/rasterizer_interface.h"
  #include "video_core/shader/debug_data.h"
  #include "video_core/shader/shader.h"
-@@ -1630,9 +1631,9 @@ const PicaCore::UniformsThatMatter* PicaCore::FloatUniformsThatMatter() {
-             const bool inverted = opcode.EffectiveOpCode() == OpCode::Id::MADI;
-             const Source s1 = source(instr.mad.GetSrc1(inverted), 0);
-             const Source s2 = source(instr.mad.GetSrc2(inverted),
--                                     inverted ? 0 : instr.mad.address_register_index);
-+                                     inverted ? 0u : instr.mad.address_register_index.Value());
-             const Source s3 = source(instr.mad.GetSrc3(inverted),
--                                     inverted ? instr.mad.address_register_index : 0);
-+                                     inverted ? instr.mad.address_register_index.Value() : 0u);
-             const std::array<u32, 4> pick1 = {static_cast<u32>(swizzle.src1_selector_0.Value()),
-                                               static_cast<u32>(swizzle.src1_selector_1.Value()),
-                                               static_cast<u32>(swizzle.src1_selector_2.Value()),
-@@ -1666,9 +1667,9 @@ const PicaCore::UniformsThatMatter* PicaCore::FloatUniformsThatMatter() {
-         const SwizzlePattern swizzle = {swizzles[instr.common.operand_desc_id]};
-         const bool inverted = (opcode.GetInfo().subtype & OpCode::Info::SrcInversed) != 0;
-         const Source s1 = source(instr.common.GetSrc1(inverted),
--                                 inverted ? 0 : instr.common.address_register_index);
-+                                 inverted ? 0u : instr.common.address_register_index.Value());
-         const Source s2 = source(instr.common.GetSrc2(inverted),
--                                 inverted ? instr.common.address_register_index : 0);
-+                                 inverted ? instr.common.address_register_index.Value() : 0u);
-         const std::array<u32, 4> pick1 = {static_cast<u32>(swizzle.src1_selector_0.Value()),
-                                           static_cast<u32>(swizzle.src1_selector_1.Value()),
-                                           static_cast<u32>(swizzle.src1_selector_2.Value()),
-@@ -3469,6 +3470,17 @@ void PicaCore::DrawArrays(bool is_indexed) {
-         rasterizer->NoteDrawVertexDepth(std::nullopt);
+@@ -1725,6 +1726,17 @@ void PicaCore::DrawArrays(bool is_indexed) {
+         return;
      }
  
 +    if (VideoCore::RocknixLowSpec::SkipSlowDraw() &&
@@ -3331,7 +3297,7 @@ index 212ba3f..dddb573 100644
      CITRA_TRACE_COUNT(SwDraws);
      CITRA_TRACE_COUNT_N(SwVertices, regs.internal.pipeline.num_vertices);
 diff --git a/src/video_core/rasterizer_cache/rasterizer_cache.h b/src/video_core/rasterizer_cache/rasterizer_cache.h
-index 260e58a..152b349 100644
+index d6f4bd0..ad13c10 100644
 --- a/src/video_core/rasterizer_cache/rasterizer_cache.h
 +++ b/src/video_core/rasterizer_cache/rasterizer_cache.h
 @@ -23,6 +23,8 @@
@@ -3343,7 +3309,7 @@ index 260e58a..152b349 100644
  #include "video_core/texture/texture_decode.h"
  
  namespace VideoCore {
-@@ -1144,6 +1146,12 @@ SurfaceId RasterizerCache<T>::GetTextureSurface(const Pica::Texture::TextureInfo
+@@ -908,6 +910,12 @@ SurfaceId RasterizerCache<T>::GetTextureSurface(const Pica::Texture::TextureInfo
      params.pixel_format = PixelFormatFromTextureFormat(info.format);
      params.res_scale = filter != Settings::TextureFilter::NoFilter ? resolution_scale_factor
                                                                     : Common::ResolutionScale{};
@@ -3356,7 +3322,7 @@ index 260e58a..152b349 100644
      SurfaceFlagBits initial_flags{};
      if (info.is_shadow_source) {
          initial_flags |= SurfaceFlagBits::ShadowSource;
-@@ -1419,6 +1427,13 @@ FramebufferHelper<T> RasterizerCache<T>::GetFramebufferSurfaces(bool using_color
+@@ -1180,6 +1188,13 @@ FramebufferHelper<T> RasterizerCache<T>::GetFramebufferSurfaces(bool using_color
      depth_params.UpdateParams();
  
      ApplyDownscaledTargetScale(color_params, depth_params, viewport_clamped);
@@ -3370,7 +3336,7 @@ index 260e58a..152b349 100644
      if (using_color_fb && !shadow_rendering && !color_params.half_scale_x &&
          !color_params.half_scale_y) {
          FollowHalfScaleDepth(color_params, depth_params, viewport_clamped,
-@@ -2932,6 +2947,12 @@ void RasterizerCache<T>::InvalidateRegion(PAddr addr, u32 size, SurfaceId region
+@@ -2585,6 +2600,12 @@ void RasterizerCache<T>::InvalidateRegion(PAddr addr, u32 size, SurfaceId region
          // If the CPU is invalidating this region we want to remove it
          // to (likely) mark the memory pages as uncached
          if (!region_owner_id && size <= 8) {
@@ -3384,10 +3350,10 @@ index 260e58a..152b349 100644
              remove_surfaces.push_back(surface_id);
              return;
 diff --git a/src/video_core/rasterizer_cache/rasterizer_cache_base.h b/src/video_core/rasterizer_cache/rasterizer_cache_base.h
-index cb9607f..d93b773 100644
+index 8094c49..6b560b8 100644
 --- a/src/video_core/rasterizer_cache/rasterizer_cache_base.h
 +++ b/src/video_core/rasterizer_cache/rasterizer_cache_base.h
-@@ -97,6 +97,17 @@ public:
+@@ -102,6 +102,17 @@ public:
          screen_buffers = buffers;
      }
  
@@ -3405,7 +3371,7 @@ index cb9607f..d93b773 100644
      /// Perform hardware accelerated texture copy according to the provided configuration
      bool AccelerateTextureCopy(const Pica::DisplayTransferConfig& config);
  
-@@ -424,6 +435,8 @@ private:
+@@ -428,6 +439,8 @@ private:
      u32 made_new{};
      u32 made_new_waiting{};
      Common::ResolutionScale resolution_scale_factor;
@@ -3493,10 +3459,10 @@ index 6c36efe..1ba27a9 100644
  
      /// One past the guest pixel that the host pixel before `value` belongs to
 diff --git a/src/video_core/rasterizer_interface.h b/src/video_core/rasterizer_interface.h
-index fa41f35..b2a5e6a 100644
+index 85639be..4f0f51c 100644
 --- a/src/video_core/rasterizer_interface.h
 +++ b/src/video_core/rasterizer_interface.h
-@@ -245,6 +245,9 @@ public:
+@@ -238,6 +238,9 @@ public:
          accurate_mul = accurate_mul_;
      }
  
@@ -3507,7 +3473,7 @@ index fa41f35..b2a5e6a 100644
      bool accurate_mul = false;
  
 diff --git a/src/video_core/renderer_base.cpp b/src/video_core/renderer_base.cpp
-index 492f1f1..ea3ab4d 100644
+index e243aef..d178323 100644
 --- a/src/video_core/renderer_base.cpp
 +++ b/src/video_core/renderer_base.cpp
 @@ -5,6 +5,8 @@
@@ -3519,7 +3485,7 @@ index 492f1f1..ea3ab4d 100644
  #include <cstdlib>
  #include "common/diagnostics.h"
  #include "common/hitch_tracker.h"
-@@ -103,7 +105,7 @@ Common::ResolutionScale RendererBase::GetBottomResolutionScaleFactor() {
+@@ -54,7 +56,7 @@ Common::ResolutionScale RendererBase::GetBottomResolutionScaleFactor() {
          return top;
      }
  #ifdef CITRA_ENABLE_TRACE_MARKERS
@@ -3528,7 +3494,7 @@ index 492f1f1..ea3ab4d 100644
      // the setting where it is set; nothing or 0 leaves it to the setting. Read anew every so
      // many calls, so that it can be changed while a game runs (the cache asks once a frame).
      static std::atomic<u32> steps{0};
-@@ -112,7 +114,7 @@ Common::ResolutionScale RendererBase::GetBottomResolutionScaleFactor() {
+@@ -63,7 +65,7 @@ Common::ResolutionScale RendererBase::GetBottomResolutionScaleFactor() {
          const auto value = Common::Diagnostics::Property("debug.azahar.bottom_scale");
          const unsigned long asked =
              value && !value->empty() ? std::strtoul(value->c_str(), nullptr, 10) : 0;
@@ -3537,7 +3503,7 @@ index 492f1f1..ea3ab4d 100644
                      std::memory_order_relaxed);
      }
      if (const u32 own = steps.load(std::memory_order_relaxed);
-@@ -122,7 +124,20 @@ Common::ResolutionScale RendererBase::GetBottomResolutionScaleFactor() {
+@@ -73,7 +75,20 @@ Common::ResolutionScale RendererBase::GetBottomResolutionScaleFactor() {
  #endif
      // The setting: 0 for the top screen's scale, which dynamic resolution lowers and raises
      // for both screens; a scale of its own stays as it is set
@@ -3559,21 +3525,11 @@ index 492f1f1..ea3ab4d 100644
      return own >= 1.f ? Common::ResolutionScale::Closest(own) : top;
  }
  
-@@ -272,7 +287,8 @@ void RendererBase::GovernResolution() {
- 
-     // Back up: at once if the load leaves room for the pixels of the next scale, and
-     // otherwise after a while without the GPU holding anything back, as a try
--    const float pixels = ((scale + 1.f) * (scale + 1.f)) / (scale * scale);
-+    const float next_scale = Reduced(asked, reduction - 1).Factor();
-+    const float pixels = (next_scale * next_scale) / (scale * scale);
-     roomy_windows = load * pixels <= ROOM_LOAD ? roomy_windows + 1 : 0;
-     calm_windows = waited < HELD_BACK ? calm_windows + 1 : 0;
-     const bool room = roomy_windows >= ROOMY_WINDOWS;
 diff --git a/src/video_core/renderer_base.h b/src/video_core/renderer_base.h
-index abcc507..e8d7e9d 100644
+index cbb0a9f..071da49 100644
 --- a/src/video_core/renderer_base.h
 +++ b/src/video_core/renderer_base.h
-@@ -68,6 +68,9 @@ public:
+@@ -69,6 +69,9 @@ public:
      // if second == true then it is the second screen
      virtual void NotifySurfaceChanged(bool second) {}
  
@@ -3620,7 +3576,7 @@ index 4a64e0b..669f103 100644
  
  #include "librashader.h"
 diff --git a/src/video_core/renderer_vulkan/renderer_vulkan.cpp b/src/video_core/renderer_vulkan/renderer_vulkan.cpp
-index f22cfdd..04c6980 100644
+index 3afba3e..d9a6005 100644
 --- a/src/video_core/renderer_vulkan/renderer_vulkan.cpp
 +++ b/src/video_core/renderer_vulkan/renderer_vulkan.cpp
 @@ -5,6 +5,7 @@
@@ -3674,7 +3630,7 @@ index f22cfdd..04c6980 100644
      CompileShaders();
      BuildLayouts();
      BuildPipelines();
-@@ -518,8 +536,10 @@ void RendererVulkan::PrepareDraw(Frame* frame, const Layout::FramebufferLayout&
+@@ -517,8 +535,10 @@ void RendererVulkan::PrepareDraw(Frame* frame, const Layout::FramebufferLayout&
          // the setting: its samples lie between two pixels of the image to take both, see
          // vulkan_present_area.frag)
          const auto& place = index < 2 ? layout.top_screen : layout.bottom_screen;
@@ -3687,7 +3643,7 @@ index f22cfdd..04c6980 100644
          update_queue.AddImageSampler(present_set, 0, index, screen_infos[index].image_view,
                                       present_samplers[!filtered]);
      }
-@@ -632,8 +652,17 @@ void RendererVulkan::RenderToWindow(PresentWindow& window, const Layout::Framebu
+@@ -628,8 +648,17 @@ void RendererVulkan::RenderToWindow(PresentWindow& window, const Layout::Framebu
      }
      window.SetNativeScale(native_scale);
  #endif
@@ -3707,7 +3663,7 @@ index f22cfdd..04c6980 100644
          const bool direct = window.DrawsIntoSwapchain();
          Frame* frame = window.GetRenderFrame();
  
-@@ -742,6 +771,17 @@ void RendererVulkan::CompileShaders() {
+@@ -738,6 +767,17 @@ void RendererVulkan::CompileShaders() {
                                                vk::ShaderStageFlagBits::eFragment, device, preamble);
      present_shaders[AREA_PIPELINE] = Compile(HostShaders::VULKAN_PRESENT_AREA_FRAG,
                                               vk::ShaderStageFlagBits::eFragment, device, preamble);
@@ -3725,7 +3681,7 @@ index f22cfdd..04c6980 100644
  
      cursor_vertex_shader =
          Compile(HostShaders::VULKAN_CURSOR_VERT, vk::ShaderStageFlagBits::eVertex, device);
-@@ -938,6 +978,19 @@ void RendererVulkan::BuildPipelines() {
+@@ -934,6 +974,19 @@ void RendererVulkan::BuildPipelines() {
              (blends ? present_pipelines : opaque_present_pipelines)[i] = pipeline;
          }
      }
@@ -3745,7 +3701,7 @@ index f22cfdd..04c6980 100644
  
      // Build cursor pipeline (simple position-only, inverted color blending)
      {
-@@ -1271,6 +1324,23 @@ void RendererVulkan::LoadCustomShaders() {
+@@ -1267,6 +1320,23 @@ void RendererVulkan::LoadCustomShaders() {
      }
  }
  
@@ -3769,7 +3725,7 @@ index f22cfdd..04c6980 100644
  u32 RendererVulkan::ChoosePresentPipeline(u32 screen_id, float width, float height) {
      const ScreenInfo& screen_info = screen_infos[screen_id];
      // (The screens lie on their side in memory: left and right are along the image's height)
-@@ -1287,6 +1357,9 @@ u32 RendererVulkan::ChoosePresentPipeline(u32 screen_id, float width, float heig
+@@ -1283,6 +1353,9 @@ u32 RendererVulkan::ChoosePresentPipeline(u32 screen_id, float width, float heig
          Common::MakeVec(image_width, image_height, 1.0f / image_width, 1.0f / image_height);
      draw_info.edge_sharpness =
          static_cast<float>(Settings::values.screen_upscaling_sharpness.GetValue()) / 100.0f;
@@ -3779,7 +3735,7 @@ index f22cfdd..04c6980 100644
      if (Supersamples(screen_id, width, height)) {
          return AREA_PIPELINE;
      }
-@@ -1699,9 +1772,13 @@ void RendererVulkan::DrawScreens(Frame* frame, const Layout::FramebufferLayout&
+@@ -1693,9 +1766,13 @@ void RendererVulkan::DrawScreens(Frame* frame, const Layout::FramebufferLayout&
  }
  
  void RendererVulkan::LoadShaderPreset() {
@@ -3796,7 +3752,7 @@ index f22cfdd..04c6980 100644
  }
  
  void RendererVulkan::RunShaderPresets(const Frame& frame, const Layout::FramebufferLayout& layout) {
-@@ -1719,6 +1796,9 @@ void RendererVulkan::RunShaderPresets(const Frame& frame, const Layout::Framebuf
+@@ -1713,6 +1790,9 @@ void RendererVulkan::RunShaderPresets(const Frame& frame, const Layout::Framebuf
                                       present_samplers[1]);
      }
      const auto run = [&](u32 preset_screen, u32 screen_id, const Common::Rectangle<u32>& place) {
@@ -3806,7 +3762,7 @@ index f22cfdd..04c6980 100644
          ScreenInfo& info = screen_infos[screen_id];
          if (!info.image || info.image_width == 0 || info.image_height == 0) {
              return;
-@@ -2605,4 +2685,14 @@ void RendererVulkan::NotifySurfaceChanged(bool is_second_window) {
+@@ -2596,4 +2676,14 @@ void RendererVulkan::NotifySurfaceChanged(bool is_second_window) {
      }
  }
  
@@ -3927,7 +3883,7 @@ index 937daa8..f2a9a31 100644
          .dst_height = static_cast<s32>(dest.height),
          .dst_tiled = dest.is_tiled,
 diff --git a/src/video_core/renderer_vulkan/vk_instance.cpp b/src/video_core/renderer_vulkan/vk_instance.cpp
-index a51f721..9cbb8c7 100644
+index 00347a4..4142d8c 100644
 --- a/src/video_core/renderer_vulkan/vk_instance.cpp
 +++ b/src/video_core/renderer_vulkan/vk_instance.cpp
 @@ -634,11 +634,11 @@ bool Instance::CreateDevice() {
@@ -3945,10 +3901,10 @@ index a51f721..9cbb8c7 100644
                  // Measuring: how often the pixels of a render pass are shaded (GpuPassMeter)
                  .pipelineStatisticsQuery = features.pipelineStatisticsQuery,
 diff --git a/src/video_core/renderer_vulkan/vk_present_window.cpp b/src/video_core/renderer_vulkan/vk_present_window.cpp
-index d220a6b..1095813 100644
+index c903ee8..9cba98e 100644
 --- a/src/video_core/renderer_vulkan/vk_present_window.cpp
 +++ b/src/video_core/renderer_vulkan/vk_present_window.cpp
-@@ -203,6 +203,12 @@ PresentWindow::~PresentWindow() {
+@@ -200,6 +200,12 @@ PresentWindow::~PresentWindow() {
          instance.GetInstance().destroySurfaceKHR(next_surface);
          next_surface = vk::SurfaceKHR{};
      }
@@ -3961,7 +3917,7 @@ index d220a6b..1095813 100644
      device.destroyRenderPass(present_renderpass);
      device.destroyRenderPass(present_renderpass_uncleared);
      device.destroyRenderPass(direct_renderpass);
-@@ -586,7 +592,10 @@ void PresentWindow::Present(Frame* frame, u64 vblank) {
+@@ -582,7 +588,10 @@ void PresentWindow::Present(Frame* frame, u64 vblank) {
      }
      if (!use_present_thread) {
          scheduler.WaitWorker();
@@ -3973,7 +3929,7 @@ index d220a6b..1095813 100644
          free_queue.push(frame);
          return;
      }
-@@ -901,6 +910,34 @@ void PresentWindow::NotifySurfaceChanged() {
+@@ -896,6 +905,34 @@ void PresentWindow::NotifySurfaceChanged() {
  
      next_surface = CreateSurface(instance.GetInstance(), emu_window);
      recreate_surface_cv.notify_one();
@@ -4008,7 +3964,7 @@ index d220a6b..1095813 100644
  #endif
  }
  
-@@ -914,12 +951,35 @@ void PresentWindow::CopyToSwapchain(Frame* frame) {
+@@ -909,12 +946,35 @@ void PresentWindow::CopyToSwapchain(Frame* frame) {
              surface = next_surface;
          }
  #endif
@@ -4043,10 +3999,10 @@ index d220a6b..1095813 100644
 +    }
 +#endif
 +
-     const bool legacy_mode =
-         (Common::TraceMarkers::Experiments() & Common::TraceMarkers::LegacyPresentMode) != 0;
-     if (legacy_mode != legacy_present_mode) [[unlikely]] {
-@@ -949,6 +1009,15 @@ void PresentWindow::CopyToSwapchain(Frame* frame) {
+ #ifdef ANDROID
+     if (swapchain.IsOutputOutdated()) [[unlikely]] {
+         recreate_swapchain(false);
+@@ -938,6 +998,15 @@ void PresentWindow::CopyToSwapchain(Frame* frame) {
      }
      while (!swapchain.AcquireNextImage()) {
          recreate_swapchain();
@@ -4063,7 +4019,7 @@ index d220a6b..1095813 100644
      if (is_main_window) {
          pacer.EndImageWait(std::chrono::steady_clock::now());
 diff --git a/src/video_core/renderer_vulkan/vk_present_window.h b/src/video_core/renderer_vulkan/vk_present_window.h
-index 7b3ed43..efe15eb 100644
+index 3c134bb..088b544 100644
 --- a/src/video_core/renderer_vulkan/vk_present_window.h
 +++ b/src/video_core/renderer_vulkan/vk_present_window.h
 @@ -134,6 +134,9 @@ public:
@@ -4076,9 +4032,9 @@ index 7b3ed43..efe15eb 100644
      [[nodiscard]] vk::RenderPass Renderpass() const noexcept {
          return present_renderpass;
      }
-@@ -236,6 +239,9 @@ private:
-     /// State of the LegacyPresentMode experiment the swapchain was made for
-     bool legacy_present_mode{};
+@@ -234,6 +237,9 @@ private:
+     std::atomic_bool can_pace{};
+     u32 next_present_id{};
      void* last_render_surface{};
 +    // Guarded by swapchain_mutex on desktop.
 +    bool surface_ok{true};
@@ -4087,10 +4043,10 @@ index 7b3ed43..efe15eb 100644
  
      bool draws_into_swapchain{};
 diff --git a/src/video_core/renderer_vulkan/vk_rasterizer.h b/src/video_core/renderer_vulkan/vk_rasterizer.h
-index c9936ff..a98adc9 100644
+index 863b787..aad99f6 100644
 --- a/src/video_core/renderer_vulkan/vk_rasterizer.h
 +++ b/src/video_core/renderer_vulkan/vk_rasterizer.h
-@@ -111,6 +111,9 @@ public:
+@@ -102,6 +102,9 @@ public:
  
      /// Switches the disk resources to the specified title
      void SwitchDiskResources(u64 title_id) override;
@@ -4393,10 +4349,10 @@ index 06e6f00..5530584 100644
      std::array<void*, 2> chains{};
      std::array<Image, 2> sources{};
 diff --git a/src/video_core/renderer_vulkan/vk_swapchain.cpp b/src/video_core/renderer_vulkan/vk_swapchain.cpp
-index 024cd37..e5863ed 100644
+index 22e0bd0..f5154d6 100644
 --- a/src/video_core/renderer_vulkan/vk_swapchain.cpp
 +++ b/src/video_core/renderer_vulkan/vk_swapchain.cpp
-@@ -433,6 +433,11 @@ void Swapchain::SetSurfaceProperties() {
+@@ -427,6 +427,11 @@ void Swapchain::SetSurfaceProperties() {
      }
  }
  

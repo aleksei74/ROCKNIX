@@ -1,5 +1,5 @@
 diff --git a/src/video_core/rasterizer_cache/rasterizer_cache.h b/src/video_core/rasterizer_cache/rasterizer_cache.h
-index 152b349..d835b0c 100644
+index ad13c10..3b3f9cd 100644
 --- a/src/video_core/rasterizer_cache/rasterizer_cache.h
 +++ b/src/video_core/rasterizer_cache/rasterizer_cache.h
 @@ -4,6 +4,9 @@
@@ -12,7 +12,7 @@ index 152b349..d835b0c 100644
  #include <type_traits>
  #include <boost/container/small_vector.hpp>
  #include <boost/range/iterator_range.hpp>
-@@ -550,6 +553,105 @@ bool RasterizerCache<T>::AccelerateTextureCopy(const Pica::DisplayTransferConfig
+@@ -322,6 +325,105 @@ bool RasterizerCache<T>::AccelerateTextureCopy(const Pica::DisplayTransferConfig
  
      const auto [src_surface_id, src_subrect] = GetTexCopySurface(src_params);
      if (!src_surface_id) {
@@ -119,10 +119,10 @@ index 152b349..d835b0c 100644
      }
  
 diff --git a/src/video_core/renderer_vulkan/vk_texture_runtime.cpp b/src/video_core/renderer_vulkan/vk_texture_runtime.cpp
-index 64256c2..051287d 100644
+index 3c90b97..5cec63b 100644
 --- a/src/video_core/renderer_vulkan/vk_texture_runtime.cpp
 +++ b/src/video_core/renderer_vulkan/vk_texture_runtime.cpp
-@@ -1025,6 +1025,69 @@ bool TextureRuntime::CopyTextures(Surface& source, Surface& dest,
+@@ -1021,6 +1021,69 @@ bool TextureRuntime::CopyTextures(Surface& source, Surface& dest,
      return true;
  }
  
