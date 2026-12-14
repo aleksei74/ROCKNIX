@@ -80,3 +80,25 @@ then
     ln -sf /usr/share/locale /storage/.config/emulationstation/locale
   fi
 fi
+
+
+# Only switch a firmware-managed ES feature link. Preserve a user-owned file
+# or custom symlink. A shared RK3566 image is not enough to identify RG DS.
+ES_FEATURES_DEFAULT=/usr/config/emulationstation/es_features.cfg
+ES_FEATURES_AZAHAR_RF=/usr/share/emulationstation/es_features-azahar-rf-low-spec.cfg
+ES_FEATURES_LINK=/storage/.config/emulationstation/es_features.cfg
+if [ -e /usr/bin/emulationstation ] && [ -L "${ES_FEATURES_LINK}" ]; then
+  ES_FEATURES_CURRENT="$(readlink "${ES_FEATURES_LINK}")"
+  if [ "${ES_FEATURES_CURRENT}" = "${ES_FEATURES_DEFAULT}" ] ||
+     [ "${ES_FEATURES_CURRENT}" = "${ES_FEATURES_AZAHAR_RF}" ]; then
+    ES_FEATURES_WANTED="${ES_FEATURES_DEFAULT}"
+    if [ -r "${ES_FEATURES_AZAHAR_RF}" ] &&
+       { [ "${HW_DEVICE:-}" = "SM6115" ] ||
+         [ "${QUIRK_DEVICE:-}" = "Anbernic RG DS" ] ||
+         [ "${QUIRK_DEVICE:-}" = "Anbernic RG DS Plus" ]; }; then
+      ES_FEATURES_WANTED="${ES_FEATURES_AZAHAR_RF}"
+    fi
+    [ "${ES_FEATURES_CURRENT}" = "${ES_FEATURES_WANTED}" ] ||
+      ln -sfn "${ES_FEATURES_WANTED}" "${ES_FEATURES_LINK}"
+  fi
+fi

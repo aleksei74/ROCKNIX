@@ -1,0 +1,123 @@
+--- a/src/citra_qt/configuration/config.cpp
++++ b/src/citra_qt/configuration/config.cpp
+@@ -557,6 +557,9 @@
+     ReadGlobalSetting(Settings::values.swap_eyes_3d);
+     ReadGlobalSetting(Settings::values.render_3d_which_display);
+     ReadGlobalSetting(Settings::values.filter_mode);
++    ReadGlobalSetting(Settings::values.screen_upscaling);
++    ReadGlobalSetting(Settings::values.screen_upscaling_sharpness);
++    ReadGlobalSetting(Settings::values.screen_upscaling_bottom);
+     ReadGlobalSetting(Settings::values.pp_shader_name);
+     ReadGlobalSetting(Settings::values.anaglyph_shader_name);
+     ReadGlobalSetting(Settings::values.shader_preset);
+@@ -1165,6 +1168,9 @@
+     WriteGlobalSetting(Settings::values.swap_eyes_3d);
+     WriteGlobalSetting(Settings::values.render_3d_which_display);
+     WriteGlobalSetting(Settings::values.filter_mode);
++    WriteGlobalSetting(Settings::values.screen_upscaling);
++    WriteGlobalSetting(Settings::values.screen_upscaling_sharpness);
++    WriteGlobalSetting(Settings::values.screen_upscaling_bottom);
+     WriteGlobalSetting(Settings::values.pp_shader_name);
+     WriteGlobalSetting(Settings::values.anaglyph_shader_name);
+     WriteGlobalSetting(Settings::values.shader_preset);
+--- a/src/video_core/renderer_vulkan/renderer_vulkan.cpp
++++ b/src/video_core/renderer_vulkan/renderer_vulkan.cpp
+@@ -3,9 +3,11 @@
+ // Refer to the LICENSE.txt file included.
+ 
+ #include <algorithm>
++#include <charconv>
+ #include <cmath>
+ #include <cstdio>
+ #include <cstdlib>
++#include <string_view>
+ #include "common/assert.h"
+ #include "common/diagnostics.h"
+ #include "common/hash.h"
+@@ -54,6 +56,36 @@
+ MICROPROFILE_DEFINE(Vulkan_RenderFrame, "Vulkan", "Render Frame", MP_RGB(128, 128, 64));
+ 
+ namespace Vulkan {
++
++static int ReadUpscalingOverride(const char* key, int max_value) {
++    const char* value = std::getenv(key);
++    if (!value || !*value) {
++        return -1;
++    }
++    const auto end = value + std::char_traits<char>::length(value);
++    int result = -1;
++    const auto parsed = std::from_chars(value, end, result);
++    return parsed.ec == std::errc{} && parsed.ptr == end && result >= 0 && result <= max_value
++               ? result
++               : -1;
++}
++
++static Settings::ScreenUpscaling ScreenUpscalingMode() {
++    static const int override_mode = ReadUpscalingOverride("AZAHAR_RF_SCREEN_UPSCALING", 2);
++    return override_mode < 0 ? Settings::values.screen_upscaling.GetValue()
++                             : static_cast<Settings::ScreenUpscaling>(override_mode);
++}
++
++static u32 ScreenUpscalingSharpness() {
++    static const int sharpness = ReadUpscalingOverride("AZAHAR_RF_SCREEN_UPSCALING_SHARPNESS", 200);
++    return sharpness < 0 ? Settings::values.screen_upscaling_sharpness.GetValue()
++                         : static_cast<u32>(sharpness);
++}
++
++static bool ScreenUpscalingBottom() {
++    static const int bottom = ReadUpscalingOverride("AZAHAR_RF_SCREEN_UPSCALING_BOTTOM", 1);
++    return bottom < 0 ? Settings::values.screen_upscaling_bottom.GetValue() : bottom != 0;
++}
+ 
+ struct ScreenRectVertex {
+     ScreenRectVertex() = default;
+@@ -528,7 +560,7 @@
+     // or a 3D mode takes the place of the upscalers, see ChoosePresentPipeline.)
+     const bool linear =
+         Settings::values.filter_mode.GetValue() ||
+-        (Settings::values.screen_upscaling.GetValue() != Settings::ScreenUpscaling::Filter &&
++        (ScreenUpscalingMode() != Settings::ScreenUpscaling::Filter &&
+          current_pipeline == 0);
+     const auto present_set = present_heap.Commit();
+     for (u32 index = 0; index < screen_infos.size(); index++) {
+@@ -634,7 +666,7 @@
+     // Nor with a post-processing shader, which is written for the size the screens are shown at.
+     // (The swapchain is made anew at the next image where it asks for another size.)
+     const bool native =
+-        Settings::values.screen_upscaling.GetValue() == Settings::ScreenUpscaling::Filter &&
++        ScreenUpscalingMode() == Settings::ScreenUpscaling::Filter &&
+         !Settings::values.use_integer_scaling.GetValue() &&
+         layout.render_3d_mode == Settings::StereoRenderOption::Off &&
+         PipelineFor(layout.render_3d_mode) == 0 && !preset_runner->Active() &&
+@@ -1356,7 +1388,7 @@
+     draw_info.image_size =
+         Common::MakeVec(image_width, image_height, 1.0f / image_width, 1.0f / image_height);
+     draw_info.edge_sharpness =
+-        static_cast<float>(Settings::values.screen_upscaling_sharpness.GetValue()) / 100.0f;
++        static_cast<float>(ScreenUpscalingSharpness()) / 100.0f;
+     if (const u32 lcd_pipeline = LcdPipeline(screen_id); lcd_pipeline != 0) {
+         return lcd_pipeline;
+     }
+@@ -1365,9 +1397,9 @@
+     }
+     const auto upscaling = Common::Diagnostics::ComparesWithoutUpscaling()
+                                ? Settings::ScreenUpscaling::Filter
+-                               : Settings::values.screen_upscaling.GetValue();
++                               : ScreenUpscalingMode();
+     if (current_pipeline != 0 || upscaling == Settings::ScreenUpscaling::Filter ||
+-        (screen_id == 2 && !Settings::values.screen_upscaling_bottom.GetValue())) {
++        (screen_id == 2 && !ScreenUpscalingBottom())) {
+         return current_pipeline;
+     }
+     // Only for a picture that is made larger: at its size, or smaller, there is nothing to add
+@@ -2231,8 +2263,8 @@
+              ms(reported_busy) / REPORT_VBLANKS,
+              window_text(main_present_window, reported_draws[0], reported_copies[0]), second,
+              GetResolutionScaleFactor().Factor(),
+-             static_cast<u32>(Settings::values.screen_upscaling.GetValue()),
+-             Settings::values.screen_upscaling_sharpness.GetValue());
++             static_cast<u32>(ScreenUpscalingMode()),
++             ScreenUpscalingSharpness());
+     if (const auto& counts = report_switches; counts.draws != 0) {
+         const auto per = [](u32 value) { return static_cast<double>(value) / REPORT_VBLANKS; };
+         LOG_INFO(

@@ -96,32 +96,38 @@ makeinstall_target() {
 EOF
   fi
 
+  # The RK3566 image is shared with many devices. The boot setup selects the
+  # candidate menu only on the RG DS models, or on SM6115.
+  local feature_cfg="${INSTALL}/usr/config/emulationstation/es_features.cfg"
+  case "${DEVICE}:${VULKAN_SUPPORT}" in
+    RK3566:yes|SM6115:yes)
+      mkdir -p "${INSTALL}/usr/share/emulationstation"
+      cp -a "${feature_cfg}" "${INSTALL}/usr/share/emulationstation/es_features-azahar-rf-low-spec.cfg"
+      xmlstarlet ed --inplace -d '//emulator[@name="hakux"]' \
+        "${INSTALL}/usr/share/emulationstation/es_features-azahar-rf-low-spec.cfg"
+      ;;
+  esac
+  if [ "${DEVICE}" != "SM6115" ] &&
+     [ -f "${INSTALL}/usr/share/emulationstation/es_features-azahar-rf-low-spec.cfg" ]; then
+    xmlstarlet ed --inplace -d '//feature[@value="linux_nce"]' \
+      "${INSTALL}/usr/share/emulationstation/es_features-azahar-rf-low-spec.cfg"
+  fi
+  if [ "${DEVICE}" = "SM6115" ] && [ "${VULKAN_SUPPORT}" != "yes" ]; then
+    # NCE is a CPU option and does not depend on Vulkan.
+    :
+  else
+    xmlstarlet ed --inplace -d '//feature[@value="linux_nce"]' "${feature_cfg}"
+  fi
+  xmlstarlet ed --inplace -d '//feature[@value="azahar_rf_skip_slow_draw" or @value="azahar_rf_skip_cpu_write" or @value="azahar_rf_skip_texture_copy"]' "${feature_cfg}"
+
   #Delete all vulkan options from es_features when vulkan is not present
   if [ ! "${VULKAN_SUPPORT}" = "yes" ]; then
     xmlstarlet ed --inplace -d '//choice[contains(@name, "vulkan")]' ${INSTALL}/usr/config/emulationstation/es_features.cfg
+    xmlstarlet ed --inplace -d '//emulator[@name="azahar-rf"]//feature[starts-with(@value, "azahar_rf_screen_upscaling")]' "${feature_cfg}"
   fi
 
-  #ARMSX2's own Turnip ships only on these devices (see armsx2-sa)
-  case ${DEVICE} in
-    SM4450|SM6115|SM8250|SM8550|SM8650|SDM845) ;;
-    *) xmlstarlet ed --inplace -d '//core[@name="armsx2-sa"]//feature[@name="vulkan driver"]' ${INSTALL}/usr/config/emulationstation/es_features.cfg ;;
-  esac
-
   case "${DEVICE}" in
-    SM8750) ;;
-    SM8250|SM8550|SM8650)
-      xmlstarlet ed --inplace -d '//emulator[not(@name="peanuts-native")]//feature[@name="turnip driver"]' ${INSTALL}/usr/config/emulationstation/es_features.cfg
-      ;;
-    *)
-      xmlstarlet ed --inplace -d '//feature[@name="turnip driver"]' ${INSTALL}/usr/config/emulationstation/es_features.cfg
-      ;;
-  esac
-
-  case "${DEVICE}" in
-    SM8250|SM8550)
-      xmlstarlet ed --inplace -d '//emulator[@name="hakux"]//feature[@name="turnip driver"]' ${INSTALL}/usr/config/emulationstation/es_features.cfg
-      ;;
-    SM8750) ;;
+    SM8250|SM8550|SM8750) ;;
     *) xmlstarlet ed --inplace -d '//emulator[@name="hakux"]' ${INSTALL}/usr/config/emulationstation/es_features.cfg ;;
   esac
 }

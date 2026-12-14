@@ -9,17 +9,18 @@ PKG_SITE="https://github.com/bmdhacks/armsx2-turnip"
 PKG_URL="${PKG_SITE}/releases/download/${PKG_VERSION}/turnip-${PKG_VERSION}-aarch64.tar.gz"
 PKG_SOURCE_DIR="turnip/${PKG_VERSION}"
 PKG_DEPENDS_TARGET="toolchain"
-PKG_LONGDESC="Prebuilt Mesa Turnip for Adreno 6xx/7xx/8xx with ARMSX2 fixes."
+PKG_LONGDESC="Prebuilt Mesa Turnip (Adreno 6xx/7xx/8xx Vulkan) with ARMSX2's fixes, selectable per system."
 PKG_TOOLCHAIN="manual"
 # Keep the release binary byte-identical, so its sha256 identifies it on device
 PKG_BUILD_FLAGS="-strip"
 
-# Keep the existing ICD path for ARMSX2 and expose it to the common selector.
+# Install separately from system Mesa; the launcher selects the ICD per process.
 TURNIP_DIR="/usr/share/armsx2-sa/turnip"
 
 makeinstall_target() {
   mkdir -p "${INSTALL}${TURNIP_DIR}" "${INSTALL}/usr/share/turnip"
   cp -a "${PKG_BUILD}/libvulkan_freedreno.so" "${INSTALL}${TURNIP_DIR}" || return 1
+  install -Dm644 "${PKG_DIR}/sources/emulators" "${INSTALL}${TURNIP_DIR}/emulators" || return 1
   ln -sfn ../armsx2-sa/turnip "${INSTALL}/usr/share/turnip/armsx2" || return 1
 
   # The release's manifest names its /storage staging path; write one for ours.

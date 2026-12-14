@@ -31,12 +31,12 @@
 										\
 		trips {								\
 			_lbl##_fan0: fan-active0 {				\
-				temperature = <45000>;				\
-				hysteresis = <5000>;				\
+				temperature = <50000>;				\
+				hysteresis = <2000>;				\
 				type = "active";				\
 			};							\
 			_lbl##_fan1: fan-active1 {				\
-				temperature = <50000>;				\
+				temperature = <55000>;				\
 				hysteresis = <5000>;				\
 				type = "active";				\
 			};							\
@@ -182,7 +182,7 @@
 	fan: fan {
 		compatible = "pwm-fan";
 		pwms = <&fan_pwm 0 20000>;
-		cooling-levels = <0 102 125 140 154 169 191>;
+		cooling-levels = <0 60 75 140 154 169 191>;
 		#cooling-cells = <2>;
 		fan-supply = <&vreg_fan>;
 

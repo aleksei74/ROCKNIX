@@ -1,0 +1,91 @@
+diff --git a/dm/host/crash.c b/dm/host/crash.c
+--- a/dm/host/crash.c
++++ b/dm/host/crash.c
+@@ -7,6 +7,9 @@
+ #include <sys/mman.h>
+ #include <stdatomic.h>
+ #include <time.h>
++#ifdef NX_LINUX
++#include <fcntl.h>
++#endif
+ 
+ static _Atomic uint64_t g_watch_last_ns;
+ static _Atomic uint64_t g_watch_count;
+@@ -154,6 +157,9 @@
+ static void crash_gate(int sig) {
+     uintptr_t me = (uintptr_t)pthread_self(), none = 0;
+     if (atomic_compare_exchange_strong(&g_crash_owner, &none, me)) { alarm(15); return; }
++#ifdef NX_LINUX
++    if (sig == SIGALRM) _exit(128 + sig);
++#endif
+     if (none == me) _exit(128 + sig);
+     for (;;) pause();
+ }
+@@ -198,6 +204,34 @@
+ }
+ // PEANUTS: #976, the default when hle_sdk16.c is not linked (host tests); hle_sdk16.c's definition prints the game log's pending repeat count
+ __attribute__((weak)) void diag_flush_repeats(int try_only) { (void)try_only; }
++#ifdef NX_LINUX
++static void crash_linux_code(const char *label, uint64_t at) {
++    module_t *m = module_of((void *)at);
++    if (!m || (at & 3)) return;
++    uint64_t base = (uint64_t)(uintptr_t)m->base, pos = at - base;
++    fprintf(stderr, "[dm] crash %s code %s:", label, m->name);
++    for (int i = -8; i <= 4; i++) {
++        if (i < 0 && pos < (uint64_t)(-i * 4)) continue;
++        uint64_t off = pos + (int64_t)i * 4;
++        uint32_t word;
++        if (off >= m->size || m->size - off < sizeof word || plat_mem_read(base + off, &word, sizeof word)) continue;
++        fprintf(stderr, " %s%#llx=%08x", i == 0 ? "*" : "", (unsigned long long)off, word);
++    }
++    fputc('\n', stderr);
++}
++static void crash_linux_memory(void) {
++    char buf[2048];
++    int fd = open("/proc/meminfo", O_RDONLY | O_CLOEXEC);
++    if (fd < 0) return;
++    ssize_t n = read(fd, buf, sizeof buf);
++    close(fd);
++    if (n > 0) {
++        fprintf(stderr, "[dm] crash meminfo:\n");
++        if (write(STDERR_FILENO, buf, (size_t)n) < 0) {}
++        fputc('\n', stderr);
++    }
++}
++#endif
+ static void on_crash(int sig, siginfo_t *si, void *uc_) {
+     ucontext_t *uc = uc_;
+     if (sig == SIGTRAP && g_trap_hook && g_trap_hook(uc)) return;
+@@ -266,6 +300,11 @@
+     fprintf(stderr, " sp=%#llx\n", (unsigned long long)PLAT_UC_SP(uc));
+     for (int i = 0; i < 29; i++) fprintf(stderr, "x%d=%#llx%s", i, (unsigned long long)PLAT_UC_X(uc, i), i % 6 == 5 ? "\n" : " ");
+     fprintf(stderr, "\n");
++#ifdef NX_LINUX
++    crash_linux_code("PC", PLAT_UC_PC(uc));
++    crash_linux_code("LR", PLAT_UC_LR(uc));
++    crash_linux_memory();
++#endif
+     crash_fault_where(sig, si, (sig == SIGSEGV || sig == SIGBUS) ? (int)((PLAT_UC_ESR(uc) >> 6) & 1) : 0);
+     // PEANUTS: which guest thread crashed and the game code it came from (a pc in the host or a driver names none), and the main module's build ID, which the game's
+     // offsets belong to. One line, read by the log digest (dm/tools/log_digest.py, LogDigest) for the error's technical line
+@@ -283,12 +322,17 @@
+     // Stack scan: when the frame chain is broken (a return address was overwritten, pc = lr lands on garbage) the backtrace prints nothing; scan 512 words up from sp and list everything that resolves to a module / host symbol (nearest callers first)
+     {   uint64_t sp = PLAT_UC_SP(uc);   // The frame just popped (when a return address was overwritten, the bad value and the leftovers of whatever overwrote it sit below sp)
+         fprintf(stderr, "[dm] fp=%#llx  0x100 bytes below sp:", (unsigned long long)PLAT_UC_FP(uc));
+-        for (int i = -32; i < 0 && sp && !(sp & 7); i++) fprintf(stderr, "%s%llx", (i + 32) % 4 ? " " : "\n[dm]   ", (unsigned long long)((uint64_t *)sp)[i]);
++        for (int i = -32; i < 0 && sp >= 256 && !(sp & 7); i++) {
++            uint64_t word;
++            if (plat_mem_read(sp + (int64_t)i * 8, &word, sizeof word)) break;
++            fprintf(stderr, "%s%llx", (i + 32) % 4 ? " " : "\n[dm]   ", (unsigned long long)word);
++        }
+         fputc('\n', stderr); }
+     {   uint64_t sp = PLAT_UC_SP(uc); int n = 0;
+         fprintf(stderr, "[dm] stack scan sp=%#llx:", (unsigned long long)sp);
+-        for (int i = -32; i < 512 && n < 24 && sp && !(sp & 7); i++) {
+-            uint64_t v = ((uint64_t *)sp)[i]; Dl_info di;
++        for (int i = -32; i < 512 && n < 24 && sp >= 256 && !(sp & 7); i++) {
++            uint64_t v; Dl_info di;
++            if (plat_mem_read(sp + (int64_t)i * 8, &v, sizeof v)) continue;
+             if (v < 0x100000000ull || (v & 3)) continue;
+             int mod = -1; for (int k = 0; k < g_nmod; k++) { uint64_t b = (uint64_t)(uintptr_t)g_mod[k].base; if (v >= b && v < b + g_mod[k].size) mod = k; }
+             if (mod >= 0) { fprintf(stderr, " [%+d]%s+%#llx", i * 8, g_mod[mod].name, (unsigned long long)(v - (uint64_t)(uintptr_t)g_mod[mod].base)); n++; }

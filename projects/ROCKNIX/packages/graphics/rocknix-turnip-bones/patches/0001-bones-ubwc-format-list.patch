@@ -1,0 +1,19 @@
+From: BonesTurnipDriver contributors
+Subject: freedreno: Retain UBWC for mutable format lists
+Origin: https://github.com/aedurappa/BonesTurnipDriver/blob/main/ubwc_list.patch
+
+--- a/src/freedreno/vulkan/tu_formats.cc
++++ b/src/freedreno/vulkan/tu_formats.cc
+@@ -84,6 +84,12 @@ tu6_mutable_format_list_ubwc_compatible(const struct fd_dev_info *info,
+    if (fmt_list->viewFormatCount == 1)
+       return true;
+ 
++   /* Cemu: emulators list every format a texture could be viewed as, but almost never
++    * actually reinterpret across UBWC compression types. Keep UBWC for those images.
++    */
++   if (getenv("CEMU_TU_STRICT_UBWC") == NULL)
++      return true;
++
+    enum fd6_ubwc_compat_type type =
+       tu6_ubwc_compat_mode(info, fmt_list->pViewFormats[0]);
+    if (type == FD6_UBWC_UNKNOWN_COMPAT)

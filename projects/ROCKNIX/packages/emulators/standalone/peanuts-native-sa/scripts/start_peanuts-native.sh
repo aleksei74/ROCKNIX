@@ -124,10 +124,6 @@ export DM_ROMFS="${launch[3]}"
 if [ -n "${launch[4]}" ]; then export DM_NX_KEYS="${launch[4]}"; fi
 export DM_SAVE="${data}/save" DM_TEMP="${data}/temp" DM_ROOT="${data}/root" DM_AOC_DIR="${data}/aoc" TMPDIR="${data}/tmp"
 export HOME="${data}/home"
-if [ -r /usr/share/turnip/turnip-env.sh ]; then
-  . /usr/share/turnip/turnip-env.sh
-  rocknix_turnip_apply peanuts-native "$(get_setting turnip_driver "${PLATFORM}" "${GAME}")"
-fi
 
 exec 9>"${data}/.running"
 flock -n 9 || error "Game is already running."
