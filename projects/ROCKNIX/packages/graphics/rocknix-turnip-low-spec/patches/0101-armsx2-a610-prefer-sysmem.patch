@@ -1,0 +1,41 @@
+From 597f770660da30512c097691926eec4e4d830afa Mon Sep 17 00:00:00 2001
+From: Brian Degenhardt <bmd@bmdhacks.com>
+Date: Sun, 4 Oct 2026 13:58:36 -0700
+Subject: [PATCH] tu: default the autotuner to PREFER_SYSMEM on the Adreno 610
+
+Replaying a Black (PS2) GS dump on a Snapdragon 662 (Adreno 610), the
+default BANDWIDTH algorithm sent the frame's few large blended render
+passes to GMEM and the GPU took 50.3 ms per frame. TU_DEBUG=sysmem and
+TU_AUTOTUNE_ALGO=prefer_sysmem both took 23.0 ms, forced gmem 52.6 ms,
+and the pixels were identical in every arm.
+
+Make PREFER_SYSMEM the default for GPU id 610 only. That is the only
+part measured, so the other a6xx gen1-low parts keep BANDWIDTH.
+TU_AUTOTUNE_ALGO and the drirc option still take precedence.
+
+ARMSX2 driver-pack change. No upstream MR.
+---
+ src/freedreno/vulkan/tu_autotune.cc | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/src/freedreno/vulkan/tu_autotune.cc b/src/freedreno/vulkan/tu_autotune.cc
+index 830b1302c84..52e2145a425 100644
+--- a/src/freedreno/vulkan/tu_autotune.cc
++++ b/src/freedreno/vulkan/tu_autotune.cc
+@@ -274,6 +274,16 @@ tu_autotune::get_env_config()
+    static config_t at_config;
+    std::call_once(once, [&] {
+       algorithm algo = algorithm::DEFAULT;
++
++      /* ARMSX2: default to PREFER_SYSMEM on the Adreno 610. Replaying a Black (PS2) GS dump on a Snapdragon 662,
++       * BANDWIDTH sent the frame's few large blended render passes (~4,800 draws each) to GMEM and the GPU took
++       * 50.3 ms per frame; TU_DEBUG=sysmem and TU_AUTOTUNE_ALGO=prefer_sysmem both took 23.0 ms, with identical
++       * pixels. Only the 610 was measured, so the other gen1-low parts (605, 608, 612, 613) keep BANDWIDTH.
++       * TU_AUTOTUNE_ALGO and the drirc option below still override this.
++       */
++      if (fd_dev_gpu_id(&device->physical_device->dev_id) == 610)
++         algo = algorithm::PREFER_SYSMEM;
++
+       const char *algo_str = os_get_option("TU_AUTOTUNE_ALGO");
+       std::string_view algo_strv;
+ 

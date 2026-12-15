@@ -8,7 +8,7 @@
  #include "utils/Platform.h"
  #include "utils/FileSystemUtil.h"
  
-@@ -3292,10 +3293,54 @@
+@@ -3292,10 +3293,57 @@
  	});
  }
  
@@ -35,7 +35,8 @@
 +	};
 +	const bool armsx2 = supportsTurnip("/usr/share/armsx2-sa/turnip/");
 +	const bool rocknix = supportsTurnip("/usr/share/turnip/rocknix-bones/");
-+	if (armsx2 || rocknix)
++	const bool lowSpec = supportsTurnip("/usr/share/turnip/low-spec/");
++	if (armsx2 || rocknix || lowSpec)
 +	{
 +		auto conf = SystemConf::getInstance();
 +		std::string selected = conf->get(configName + ".vulkan_driver");
@@ -49,11 +50,13 @@
 +			selected = conf->get("global.vulkan_driver");
 +
 +		auto driver = std::make_shared<OptionListComponent<std::string>>(mWindow, _("VULKAN DRIVER"), false);
-+		driver->add(_("SYSTEM MESA"), "system", !(armsx2 && selected == "armsx2") && !(rocknix && selected == "rocknix-bones"));
++		driver->add(_("SYSTEM MESA"), "system", !(armsx2 && selected == "armsx2") && !(rocknix && selected == "rocknix-bones") && !(lowSpec && selected == "low-spec"));
 +		if (armsx2)
 +			driver->add("ARMSX2 Turnip", "armsx2", selected == "armsx2");
 +		if (rocknix)
 +			driver->add("ROCKNIX Mesa (UBWC)", "rocknix-bones", selected == "rocknix-bones");
++		if (lowSpec)
++			driver->add("Turnip Low-Spec (A610 R1)", "low-spec", selected == "low-spec");
 +		guiSystemOptions->addWithLabel(_("VULKAN DRIVER"), driver);
 +		guiSystemOptions->addSaveFunc([driver, configName] {
 +			if (driver->changed())
@@ -64,7 +67,7 @@
  
  #if defined(S922X) || defined(RK3588) || defined(RK3399)|| defined(RK3576)|| defined(SM4450) || defined(SM6115) || defined(SM8250) || defined(SM8550) || defined(SM8650)
  	// Core chooser
-@@ -6333,7 +6378,7 @@
+@@ -6333,7 +6381,7 @@
  	}
  
  	// System settings

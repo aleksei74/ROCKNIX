@@ -1,0 +1,38 @@
+MIT License
+
+Copyright (c) 2026 chendo24 (original build scripts, patches, and documentation added in this fork)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---
+Upstream provenance and third-party notices:
+- Upstream Mesa (https://gitlab.freedesktop.org/mesa/mesa) is Copyright the Mesa
+  authors and licensed under the MIT License (and component licenses in Mesa's
+  licenses/ directory). Patches under patches/ modify upstream Mesa source files
+  and remain subject to upstream Mesa's licenses and copyright notices.
+- This repository is forked from sherft2607/turnip-adreno722-duo, which builds on
+  vauzi's turnip-builder scripts. Neither vauzi nor sherft2607 has separately
+  assigned copyright to this repository; their original files retain their
+  respective upstream provenance and licensing terms.
+- patches/aimapper/u_gralloc_aimapper.c retains its original Mesa MIT header
+  (SPDX-License-Identifier: MIT, inherited from WinNative-Emu) alongside
+  Android AOSP IMapper5 ABI structures (IMapper.h / StandardMetadataTypes,
+  Apache License 2.0, Copyright The Android Open Source Project).
+- Zstandard (zstd) is statically linked when ANDROID_ZSTD=1 under the BSD-3-Clause
+  License (Copyright Meta Platforms, Inc. and affiliates).

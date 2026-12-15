@@ -1,0 +1,57 @@
+From: chendo24 <chendo24@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 15:00:00 +0000
+Subject: [PATCH] tu: fix strict-aliasing UB in tu6_emit_vpc and tu6_emit_blend_constants
+
+In tu6_emit_vpc(), sp_out[16] is declared uint32_t and zero-initialized, then
+populated via reinterpret_cast<uint16_t *>(sp_out)[i] and subsequently read
+through uint32_t *regs. Because uint16_t cannot alias uint32_t under C++ TBAA,
+Clang 21 Full LTO + PGO can eliminate the uint16_t writes and emit zeroed
+SP_VS_OUTPUT_REG values, causing immediate GPU hangs (VK_ERROR_DEVICE_LOST /
+KGSL GPU faults) on multi-varying shaders.
+
+Pack sp_out and sp_vpc_dst directly as uint32_t values using shifts and masks,
+and copy cb->blend_constants through a uint32_t temporary via memcpy() in
+tu6_emit_blend_constants() rather than reinterpret_cast<const uint32_t *>.
+
+Signed-off-by: chendo24 <chendo24@users.noreply.github.com>
+---
+ src/freedreno/vulkan/tu_pipeline.cc | 18 +++++++++++-------
+ 1 file changed, 11 insertions(+), 7 deletions(-)
+
+diff --git a/src/freedreno/vulkan/tu_pipeline.cc b/src/freedreno/vulkan/tu_pipeline.cc
+index 988e09d..b7c1e41 100644
+--- a/src/freedreno/vulkan/tu_pipeline.cc
++++ b/src/freedreno/vulkan/tu_pipeline.cc
+@@ -916,11 +916,13 @@ tu6_emit_vpc(struct tu_cs *cs,
+    uint32_t sp_out[16] = {0};
+    uint32_t sp_vpc_dst[8] = {0};
+    for (uint32_t i = 0; i < linkage.cnt; i++) {
+-      reinterpret_cast<uint16_t *>(sp_out)[i] =
+-         A6XX_SP_VS_OUTPUT_REG_A_REGID(linkage.var[i].regid) |
+-         A6XX_SP_VS_OUTPUT_REG_A_COMPMASK(linkage.var[i].compmask);
+-      reinterpret_cast<uint8_t *>(sp_vpc_dst)[i] =
+-         A6XX_SP_VS_VPC_DEST_REG_OUTLOC0(linkage.var[i].loc);
++      uint32_t out_val =
++         (A6XX_SP_VS_OUTPUT_REG_A_REGID(linkage.var[i].regid) |
++          A6XX_SP_VS_OUTPUT_REG_A_COMPMASK(linkage.var[i].compmask)) & 0xffffu;
++      sp_out[i / 2] |= out_val << ((i & 1) * 16);
++      uint32_t dst_val =
++         A6XX_SP_VS_VPC_DEST_REG_OUTLOC0(linkage.var[i].loc) & 0xffu;
++      sp_vpc_dst[i / 4] |= dst_val << ((i & 3) * 8);
+    }
+ 
+    tu_crb crb = cs->crb(sp_out_count + sp_vpc_dst_count + 12);
+@@ -3577,7 +3579,9 @@ template <chip CHIP>
+ static void
+ tu6_emit_blend_constants(struct tu_cs *cs, const struct vk_color_blend_state *cb)
+ {
++   uint32_t blend_dwords[4];
++   memcpy(blend_dwords, cb->blend_constants, sizeof(blend_dwords));
+    tu_cs_emit_pkt4(cs, REG_A6XX_RB_BLEND_CONSTANT_RED_FP32, 4);
+-   tu_cs_emit_array(cs, reinterpret_cast<const uint32_t *>(cb->blend_constants), 4);
++   tu_cs_emit_array(cs, blend_dwords, 4);
+ }
+ 
+ static const enum mesa_vk_dynamic_graphics_state tu_rast_state[] = {
+-- 
+2.43.0

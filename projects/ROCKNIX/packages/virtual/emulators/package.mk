@@ -146,6 +146,12 @@ case "${ARCH}:${DEVICE}" in
     ;;
 esac
 
+case "${ARCH}:${DEVICE}" in
+  aarch64:SM6115)
+    PKG_EMUS+=" rocknix-turnip-low-spec"
+    ;;
+esac
+
 # Split building emulators into 2 stages, needed to fit the jobs into the 6 hour GH runner time limit.
 case "${TARGET_TYPE}" in
   cores_only)

@@ -25,9 +25,11 @@ function gpu_profiling() {
 function rocknix_apply_vulkan_driver() {
   local emulator="$1" platform="$2" game="$3"
   local dir name
+  local low_spec_dir="${TURNIP_DRIVER_ROOT:-/usr/share/turnip}/low-spec"
   [ "${HW_ARCH}" = "aarch64" ] || return 0
   grep -Fxq -- "${emulator}" /usr/share/armsx2-sa/turnip/emulators 2>/dev/null ||
-    grep -Fxq -- "${emulator}" /usr/share/turnip/rocknix-bones/emulators 2>/dev/null || return 0
+    grep -Fxq -- "${emulator}" /usr/share/turnip/rocknix-bones/emulators 2>/dev/null ||
+    grep -Fxq -- "${emulator}" "${low_spec_dir}/emulators" 2>/dev/null || return 0
 
   case "$(get_setting vulkan_driver "${platform}" "${game}")" in
     armsx2)
@@ -37,6 +39,10 @@ function rocknix_apply_vulkan_driver() {
     rocknix-bones)
       dir="/usr/share/turnip/rocknix-bones"
       name="ROCKNIX Mesa"
+      ;;
+    low-spec)
+      dir="${low_spec_dir}"
+      name="Turnip Low-Spec"
       ;;
     *)
       unset VK_DRIVER_FILES VK_ICD_FILENAMES
