@@ -1,0 +1,76 @@
+--- a/src/video_core/renderer_opengl/gl_texture_runtime.h
++++ b/src/video_core/renderer_opengl/gl_texture_runtime.h
+@@ -60,6 +60,22 @@
+     /// Maps an internal staging buffer of the provided size of pixel uploads/downloads
+     VideoCore::StagingData FindStaging(u32 size, bool upload);
+ 
++    // OpenGL readbacks write directly into CPU staging memory. It is reused for
++    // the next transfer, so this backend cannot keep an asynchronous snapshot.
++    static constexpr bool supports_late_readback = false;
++    void InvalidateStaging(const VideoCore::StagingData&) const noexcept {}
++
++    // Preserve the generic CPU conversion and normal resource lifetime paths.
++    bool CanRelayoutTextures(const Surface&, const Surface&) const noexcept { return false; }
++    bool RelayoutTextures(Surface&, Surface&, const VideoCore::TextureRelayout&) const noexcept {
++        return false;
++    }
++    bool SupportsHalfScaleTargets() const noexcept { return false; }
++    void NoteSurfaceRemoved(Surface&) const noexcept {}
++    bool StillNeeded(Surface&) const noexcept { return false; }
++    bool MayTakeOverNow(const Surface&) const noexcept { return false; }
++
++
+     /// Returns the OpenGL format tuple associated with the provided pixel format
+     const FormatTuple& GetFormatTuple(VideoCore::PixelFormat pixel_format) const;
+     const FormatTuple& GetFormatTuple(VideoCore::CustomPixelFormat pixel_format);
+@@ -140,13 +156,13 @@
+ 
+     /// Downloads pixel data to staging from a rectangle region of the surface texture
+     void Download(const VideoCore::BufferTextureCopy& download,
+-                  const VideoCore::StagingData& staging);
++                  const VideoCore::StagingData& staging, bool wait = true);
+ 
+     /// Attaches a handle of surface to the specified framebuffer target
+     void Attach(GLenum target, u32 level, u32 layer, u32 handle = 1);
+ 
+     /// Scales up the surface to match the new resolution scale and sample-count.
+-    void ScaleUp(u32 new_scale, u8 new_sample_count);
++    void ScaleUp(Common::ResolutionScale new_scale, u8 new_sample_count);
+ 
+     /// Returns the bpp of the internal surface format
+     u32 GetInternalBytesPerPixel() const;
+--- a/src/video_core/rasterizer_cache/rasterizer_cache.h
++++ b/src/video_core/rasterizer_cache/rasterizer_cache.h
+@@ -3111,6 +3111,12 @@
+ 
+ template <class T>
+ void RasterizerCache<T>::NoteReadbackForGame(PAddr addr, u32 size) {
++    if constexpr (requires { Runtime::supports_late_readback; }) {
++        if constexpr (!Runtime::supports_late_readback) {
++            return;
++        }
++    }
++
+     if (size == 0 || dirty_regions.empty()) {
+         return;
+     }
+--- a/src/video_core/renderer_opengl/renderer_opengl.cpp
++++ b/src/video_core/renderer_opengl/renderer_opengl.cpp
+@@ -583,7 +583,7 @@
+         break;
+     }
+ 
+-    const u32 scale_factor = GetResolutionScaleFactor();
++    const float scale_factor = GetResolutionScaleFactor().Factor();
+     const GLuint sampler = samplers[Settings::values.filter_mode.GetValue()].handle;
+     glUniform4f(uniform_i_resolution, static_cast<float>(screen_info.texture.width * scale_factor),
+                 static_cast<float>(screen_info.texture.height * scale_factor),
+@@ -653,7 +653,7 @@
+         break;
+     }
+ 
+-    const u32 scale_factor = GetResolutionScaleFactor();
++    const float scale_factor = GetResolutionScaleFactor().Factor();
+     const GLuint sampler = samplers[Settings::values.filter_mode.GetValue()].handle;
+     glUniform4f(uniform_i_resolution,
+                 static_cast<float>(screen_info_l.texture.width * scale_factor),

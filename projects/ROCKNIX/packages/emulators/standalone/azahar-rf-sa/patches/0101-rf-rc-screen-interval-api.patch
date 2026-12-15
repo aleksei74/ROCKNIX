@@ -1,0 +1,13 @@
+diff --git a/src/video_core/rasterizer_cache/rasterizer_cache.h b/src/video_core/rasterizer_cache/rasterizer_cache.h
+--- a/src/video_core/rasterizer_cache/rasterizer_cache.h
++++ b/src/video_core/rasterizer_cache/rasterizer_cache.h
+@@ -346,7 +346,8 @@
+                     if (src_params.addr < Memory::VRAM_PADDR ||
+                         da < Memory::VRAM_PADDR || da > Memory::VRAM_PADDR_END - copy_size ||
+                         src_params.addr > Memory::VRAM_PADDR_END - copy_size ||
+-                        (da % tile_bytes) != 0 || ScreenOfBuffer(da) >= 0 ||
++                        (da % tile_bytes) != 0 ||
++                        ScreenOfBuffer(SurfaceInterval{da, da + copy_size}) >= 0 ||
+                         (da < src_params.end && src_params.addr < da + copy_size)) {
+                         return "address";
+                     }
