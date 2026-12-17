@@ -10,7 +10,7 @@ CHEAT_DB_VERSION="dda4bf5e2d4f4980ded2459c8e0095b59978caf8" # Update cheat.db (3
 PKG_LICENSE="GPLv2"
 PKG_DEPENDS_TARGET="toolchain libzip SDL2 zlib"
 if [ "${DEVICE}" = "SM6115" ]; then
-  PKG_VERSION="30ac244e064748164c2ea4a135a597761aa1ab63" # v2.0
+  PKG_VERSION="267700baf996270cbc17dc8df31d6f817f6a25b2" # v2.0.1
   PKG_DEPENDS_TARGET="toolchain libzip SDL3 SDL3_ttf zlib"
 fi
 PKG_LONGDESC="PPSSPPDL"
