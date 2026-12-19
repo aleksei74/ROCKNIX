@@ -140,8 +140,8 @@ case "${DEVICE}" in
     ;;
 esac
 
-case "${ARCH}:${DEVICE}" in
-  aarch64:SDM845|aarch64:SM4450|aarch64:SM6115|aarch64:SM6450|aarch64:SM8250|aarch64:SM8550|aarch64:SM8650|aarch64:SM8750)
+case "${DEVICE}" in
+  SDM845|SM4450|SM6115|SM6450|SM8250|SM8550|SM8650|SM8750)
     PKG_EMUS+=" peanuts-native-sa armsx2-turnip rocknix-turnip-bones"
     ;;
 esac
@@ -741,17 +741,13 @@ makeinstall_target() {
   case ${DEVICE} in
     SDM845|SM8250|SM8550|SM8650|SM8750)
       add_emu_core switch eden eden-sa true
-      if [ "${ARCH}" = "aarch64" ]; then
-        add_emu_core switch peanuts-native peanuts-native-sa false
-      fi
+      add_emu_core switch peanuts-native peanuts-native-sa false
       add_es_system switch
       install_script "Start Eden.sh"
       ;;
     SM4450|SM6115|SM6450)
-      if [ "${ARCH}" = "aarch64" ]; then
-        add_emu_core switch peanuts-native peanuts-native-sa true
-        add_es_system switch
-      fi
+      add_emu_core switch peanuts-native peanuts-native-sa true
+      add_es_system switch
       ;;
   esac
 
