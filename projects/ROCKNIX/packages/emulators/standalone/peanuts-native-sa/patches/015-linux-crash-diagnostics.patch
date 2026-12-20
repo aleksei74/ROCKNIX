@@ -1,4 +1,3 @@
-diff --git a/dm/host/crash.c b/dm/host/crash.c
 --- a/dm/host/crash.c
 +++ b/dm/host/crash.c
 @@ -7,6 +7,9 @@
@@ -11,7 +10,7 @@ diff --git a/dm/host/crash.c b/dm/host/crash.c
  
  static _Atomic uint64_t g_watch_last_ns;
  static _Atomic uint64_t g_watch_count;
-@@ -154,6 +157,9 @@
+@@ -150,6 +153,9 @@
  static void crash_gate(int sig) {
      uintptr_t me = (uintptr_t)pthread_self(), none = 0;
      if (atomic_compare_exchange_strong(&g_crash_owner, &none, me)) { alarm(15); return; }
@@ -21,7 +20,7 @@ diff --git a/dm/host/crash.c b/dm/host/crash.c
      if (none == me) _exit(128 + sig);
      for (;;) pause();
  }
-@@ -198,6 +204,34 @@
+@@ -188,6 +194,34 @@
  }
  // PEANUTS: #976, the default when hle_sdk16.c is not linked (host tests); hle_sdk16.c's definition prints the game log's pending repeat count
  __attribute__((weak)) void diag_flush_repeats(int try_only) { (void)try_only; }
@@ -56,7 +55,7 @@ diff --git a/dm/host/crash.c b/dm/host/crash.c
  static void on_crash(int sig, siginfo_t *si, void *uc_) {
      ucontext_t *uc = uc_;
      if (sig == SIGTRAP && g_trap_hook && g_trap_hook(uc)) return;
-@@ -266,6 +300,11 @@
+@@ -256,6 +290,11 @@
      fprintf(stderr, " sp=%#llx\n", (unsigned long long)PLAT_UC_SP(uc));
      for (int i = 0; i < 29; i++) fprintf(stderr, "x%d=%#llx%s", i, (unsigned long long)PLAT_UC_X(uc, i), i % 6 == 5 ? "\n" : " ");
      fprintf(stderr, "\n");
@@ -68,7 +67,7 @@ diff --git a/dm/host/crash.c b/dm/host/crash.c
      crash_fault_where(sig, si, (sig == SIGSEGV || sig == SIGBUS) ? (int)((PLAT_UC_ESR(uc) >> 6) & 1) : 0);
      // PEANUTS: which guest thread crashed and the game code it came from (a pc in the host or a driver names none), and the main module's build ID, which the game's
      // offsets belong to. One line, read by the log digest (dm/tools/log_digest.py, LogDigest) for the error's technical line
-@@ -283,12 +322,17 @@
+@@ -273,12 +312,17 @@
      // Stack scan: when the frame chain is broken (a return address was overwritten, pc = lr lands on garbage) the backtrace prints nothing; scan 512 words up from sp and list everything that resolves to a module / host symbol (nearest callers first)
      {   uint64_t sp = PLAT_UC_SP(uc);   // The frame just popped (when a return address was overwritten, the bad value and the leftovers of whatever overwrote it sit below sp)
          fprintf(stderr, "[dm] fp=%#llx  0x100 bytes below sp:", (unsigned long long)PLAT_UC_FP(uc));

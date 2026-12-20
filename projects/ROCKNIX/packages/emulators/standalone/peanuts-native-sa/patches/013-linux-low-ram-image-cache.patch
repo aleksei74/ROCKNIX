@@ -1,4 +1,51 @@
-diff --git a/dm/gfx/vk_android/vka_texlimit.h b/dm/gfx/vk_android/vka_texlimit.h
+--- a/dm/gfx/vk_android/vka_tex.c
++++ b/dm/gfx/vk_android/vka_tex.c
+@@ -1995,7 +1995,18 @@
+     c.hold = VKA_ENV_OPT("DM_VK_IMG_PSI", "hold", VKTL_PSI_HOLD);
+     c.ease = VKA_ENV_OPT("DM_VK_IMG_PSI", "ease", VKTL_PSI_EASE);
+     c.shrink = VKA_ENV_OPT("DM_VK_IMG_PSI", "shrink", VKTL_PSI_SHRINK);
+-    return vktl_cfg_check(c);   // (vktl_cfg_check: a hold mark at or under the ease mark flaps, so the defaults fill in for it)
++    c = vktl_cfg_check(c);
++#ifdef NX_LINUX
++    static _Atomic int detected = -1;
++    int low = atomic_load(&detected);
++    if (low < 0) {
++        long pages = sysconf(_SC_PHYS_PAGES), size = sysconf(_SC_PAGESIZE);
++        low = pages > 0 && size > 0 && vktl_small_ram((uint64_t)pages * (uint64_t)size);
++        atomic_store(&detected, low);
++    }
++    c.low_ram = c.psi && VKA_ENV("DM_VK_IMG_LOW_RAM", low) != 0;
++#endif
++    return c;
+ }
+ enum { IK_GPU, IK_ZERO_SHARED, IK_BC, IK_RAW, IK_SPARSE, IK_CLEARED, IK_N };
+ static const char *const ik_name[IK_N] = {"GPU-written", "zero-shared, not yet written", "from storage, block-compressed", "from storage, uncompressed", "sparse", "cleared, never written"};
+@@ -2381,7 +2392,7 @@
+     vktl_cfg cfg = img_cfg();
+     int env = VKA_ENV("DM_VK_IMG_LIMIT_MB", 0);
+     g_img_pinned = env > 0;
+-    if (g_img_lim && cur_frame < g_lim_frame + (g_psi.pressed ? 15 : 60)) return;
++    if (g_img_lim && cur_frame < g_lim_frame + ((g_psi.pressed || cfg.low_ram) ? 15 : 60)) return;
+     g_lim_frame = cur_frame;
+     uint64_t imgs = g_img_bytes + vka_imem_zbytes();
+     vktl_in in = {.img_bytes = imgs, .psi_some10 = -1};
+@@ -2407,7 +2418,7 @@
+     uint64_t lim = env > 0 ? (uint64_t)env << 20 : vktl_limit(&in, &cfg, pressed), old = g_img_lim;
+     // The state vktl_pressure_limit gives RAM back in, and so the one vktl_evictable may take a GPU-written image in: the policy's own shrink mark, not a literal. With the
+     // pressure term off there is no such state, so the gate stays shut, as the build before this rule had it
+-    g_psi_shrink = env <= 0 && cfg.psi == 1 && pressed && in.psi_some10 >= cfg.shrink;
++    g_psi_shrink = env <= 0 && !cfg.low_ram && cfg.psi == 1 && pressed && in.psi_some10 >= cfg.shrink;
+     atomic_store_explicit(&g_psi_pub, pressed, memory_order_relaxed);
+     if (pressed != was) {
+         static _Atomic int np;
+@@ -2415,6 +2426,7 @@
+                                                  pressed ? (in.psi_some10 >= cfg.shrink ? "shrinking" : "holding") : "eased, the RAM rule again", (unsigned long long)(lim >> 20), imgs / 1048576.0,
+                                                  in.ws_bytes / 1048576.0, in.mem_avail / 1048576.0, vktl_reserve(in.mem_total, &cfg, pressed) / 1048576.0);
+     }
++    if (!old && cfg.low_ram && env <= 0) VLOG("low-RAM image cache: 96 MiB floor, reclaim below reserve, GPU-written images protected (DM_VK_IMG_LOW_RAM=0: off)");
+     g_img_lim = lim; g_img_ws = in.ws_bytes;
+     uint64_t d = lim > old ? lim - old : old - lim;
+     static _Atomic int nl;
 --- a/dm/gfx/vk_android/vka_texlimit.h
 +++ b/dm/gfx/vk_android/vka_texlimit.h
 @@ -16,6 +16,7 @@
@@ -12,7 +59,7 @@ diff --git a/dm/gfx/vk_android/vka_texlimit.h b/dm/gfx/vk_android/vka_texlimit.h
 @@ -43,8 +44,8 @@
  enum { VKTL_PSI_STEP = 8 };          // give back at most an eighth of what is not the working set in one update
  
- // The switches: DM_VK_IMG_RESERVE_MB picks the RAM reserve's rule, DM_VK_IMG_PSI the pressure policy, and the three marks the policy's thresholds
+ // The switches: DM_VK_IMG_RESERVE_MB picks the RAM reserve's rule, DM_VK_IMG_PSI the pressure policy and its three marks (hold=, ease=, shrink= options)
 -typedef struct { int mb; int psi; double hold, ease, shrink; } vktl_cfg;
 -static inline vktl_cfg vktl_cfg_default(void) { vktl_cfg c = {0, 1, VKTL_PSI_HOLD, VKTL_PSI_EASE, VKTL_PSI_SHRINK}; return c; }
 +typedef struct { int mb; int psi; double hold, ease, shrink; int low_ram; } vktl_cfg;
@@ -76,58 +123,9 @@ diff --git a/dm/gfx/vk_android/vka_texlimit.h b/dm/gfx/vk_android/vka_texlimit.h
  }
  // A prune spread over frames (DM_VK_PRUNE_MS: a budget of replay-thread time a frame gives to evictions). A miss prunes when the cache is over its limit, or when the
  // last prune ran out of its frame's budget (more) before the cache was down to its target (vktl_target's value, given by the caller)
-diff --git a/dm/gfx/vk_android/vka_tex.c b/dm/gfx/vk_android/vka_tex.c
---- a/dm/gfx/vk_android/vka_tex.c
-+++ b/dm/gfx/vk_android/vka_tex.c
-@@ -1804,7 +1804,18 @@
-     c.hold = VKA_ENVF("DM_VK_IMG_PSI_HOLD", VKTL_PSI_HOLD);
-     c.ease = VKA_ENVF("DM_VK_IMG_PSI_EASE", VKTL_PSI_EASE);
-     c.shrink = VKA_ENVF("DM_VK_IMG_PSI_SHRINK", VKTL_PSI_SHRINK);
--    return vktl_cfg_check(c);   // (vktl_cfg_check: a hold mark at or under the ease mark flaps, so the defaults fill in for it)
-+    c = vktl_cfg_check(c);
-+#ifdef NX_LINUX
-+    static _Atomic int detected = -1;
-+    int low = atomic_load(&detected);
-+    if (low < 0) {
-+        long pages = sysconf(_SC_PHYS_PAGES), size = sysconf(_SC_PAGESIZE);
-+        low = pages > 0 && size > 0 && vktl_small_ram((uint64_t)pages * (uint64_t)size);
-+        atomic_store(&detected, low);
-+    }
-+    c.low_ram = c.psi && VKA_ENV("DM_VK_IMG_LOW_RAM", low) != 0;
-+#endif
-+    return c;
- }
- enum { IK_GPU, IK_ZERO_SHARED, IK_BC, IK_RAW, IK_SPARSE, IK_CLEARED, IK_N };
- static const char *const ik_name[IK_N] = {"GPU-written", "zero-shared, not yet written", "from storage, block-compressed", "from storage, uncompressed", "sparse", "cleared, never written"};
-@@ -2176,7 +2187,7 @@
-     vktl_cfg cfg = img_cfg();
-     int env = VKA_ENV("DM_VK_IMG_LIMIT_MB", 0);
-     g_img_pinned = env > 0;
--    if (g_img_lim && cur_frame < g_lim_frame + (g_psi.pressed ? 15 : 60)) return;
-+    if (g_img_lim && cur_frame < g_lim_frame + ((g_psi.pressed || cfg.low_ram) ? 15 : 60)) return;
-     g_lim_frame = cur_frame;
-     uint64_t imgs = g_img_bytes + vka_imem_zbytes();
-     vktl_in in = {.img_bytes = imgs, .psi_some10 = -1};
-@@ -2205,13 +2216,14 @@
-     lim = vklr_ceiling(lim, ceil_mb << 20);
-     // The state vktl_pressure_limit gives RAM back in, and so the one vktl_evictable may take a GPU-written image in: the policy's own shrink mark, not a literal. With the
-     // pressure term off there is no such state, so the gate stays shut, as the build before this rule had it
--    g_psi_shrink = env <= 0 && cfg.psi == 1 && pressed && in.psi_some10 >= cfg.shrink;
-+    g_psi_shrink = env <= 0 && !cfg.low_ram && cfg.psi == 1 && pressed && in.psi_some10 >= cfg.shrink;
-     if (pressed != was) {
-         static _Atomic int np;
-         if (atomic_fetch_add(&np, 1) < 32) VLOG("image cache: memory pressure %.1f %% (some avg10): %s, limit %llu MiB, images %.0f MiB (working set %.0f MiB, MemAvailable %.0f MiB, reserve %.0f MiB)", in.psi_some10 < 0 ? 0 : in.psi_some10,
-                                                  pressed ? (in.psi_some10 >= cfg.shrink ? "shrinking" : "holding") : "eased, the RAM rule again", (unsigned long long)(lim >> 20), imgs / 1048576.0,
-                                                  in.ws_bytes / 1048576.0, in.mem_avail / 1048576.0, vktl_reserve(in.mem_total, &cfg, pressed) / 1048576.0);
-     }
-+    if (!old && cfg.low_ram && env <= 0) VLOG("low-RAM image cache: 96 MiB floor, reclaim below reserve, GPU-written images protected (DM_VK_IMG_LOW_RAM=0: off)");
-     g_img_lim = lim; g_img_ws = in.ws_bytes;
-     uint64_t d = lim > old ? lim - old : old - lim;
-     static _Atomic int nl;
-diff --git a/dm/host/tests/t_android_texlimit.c b/dm/host/tests/t_android_texlimit.c
 --- a/dm/host/tests/t_android_texlimit.c
 +++ b/dm/host/tests/t_android_texlimit.c
-@@ -231,9 +231,9 @@
+@@ -261,9 +261,9 @@
      CHECK(vktl_ws_active(&fix, 0) && !vktl_ws_active(&fix, 1) && !vktl_ws_active(&off, 0), "and that is vktl_ws_active, the one answer the prune and the diag share");
      CHECK(vktl_guard_ws(&fix, 0, 600 * MIB, 128 * MIB, 472 * MIB) && !vktl_guard_ws(&fix, 0, 600 * MIB, 32 * MIB, 472 * MIB), "the guard refuses an image that would leave less than the floor (or the working set)");
      CHECK(!vktl_guard_ws(&fix, 1, 600 * MIB, 128 * MIB, 472 * MIB) && !vktl_guard_ws(&off, 0, 600 * MIB, 128 * MIB, 472 * MIB), "not under a pinned limit, and not with the pressure term off");
@@ -140,10 +138,10 @@ diff --git a/dm/host/tests/t_android_texlimit.c b/dm/host/tests/t_android_texlim
  
      // ---- a working set over the limit: uploaded once, then kept over it, not again every frame ----
      sim w1 = {.n = 1200, .use = 900, .adv = 0, .frames = 120, .each = 2 * MIB, .mem_total = 16 * GIB, .avail0 = 2048 * MIB, .psi = 0.0, .cfg = off};
-@@ -320,6 +320,22 @@
-             "a prune is due over the limit, or while a spread one is above its target"); }
-       CHECK(!vktl_budget_spent(0, 8, ~0ull) && !vktl_budget_spent(5, 0, 9) && !vktl_budget_spent(5, 7, 9) && vktl_budget_spent(5, 8, 5) && !vktl_budget_spent(5, 8, 4),
-             "the budget: none at 0, the first eviction always, the clock every 8"); }
+@@ -370,6 +370,22 @@
+       CHECK(!vktl_dead_kind(f, old, 0, 0, 0, 1, 1), "an image that can be uploaded again is the limit's business, not this rule's");
+       CHECK(!vktl_dead_kind(f, old, 1, 1, 0, 1, 1) && !vktl_dead_kind(f, old, 1, 0, 1, 1, 1), "held / busy or still in flight: live");
+       CHECK(!vktl_dead_kind(f, 0, 1, 0, 0, 1, 1) && !vktl_dead_kind(5, 9, 1, 0, 0, 1, 1), "never used, or a frame counter behind it: live"); }
 +    { vktl_cfg low = vktl_cfg_default(); low.low_ram = 1; low.mb = 1024;
 +      vktl_in in = {.mem_total = 3484 * MIB, .mem_avail = 773 * MIB, .img_bytes = 140 * MIB, .ws_bytes = 9 * MIB, .psi_some10 = 0};
 +      CHECK(vktl_small_ram(in.mem_total) && vktl_small_ram(4096 * MIB) && !vktl_small_ram(4097 * MIB) && !vktl_small_ram(0), "4 GiB RAM boundary");
