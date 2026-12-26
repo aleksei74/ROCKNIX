@@ -8,6 +8,21 @@ shared=/usr/share/peanuts-native
 config=/storage/.config/peanuts-native
 data_root=/storage/.local/share/peanuts-native
 error() { echo "Peanuts Native: $*" >&2; exit 2; }
+# Test deployment is isolated from all normal title data, configuration and executable.
+if [ -n "${ROCKNIX_PEANUTS_TEST_ROOT:-}" ]; then
+  root="${ROCKNIX_PEANUTS_TEST_ROOT}"
+  [[ "$root" =~ ^/storage/peanuts-native-test-[A-Za-z0-9_-]+$ ]] || error "Invalid isolated test root"
+  [ -d "$root" ] && [ "$(/usr/bin/realpath "$root")" = "$root" ] || error "Test root missing or symlinked"
+  host="$root/bin/nxhost_peanuts"
+  shared="$root/share"
+  config="$root/config"
+  data_root="$root/data"
+  for path in "$host" "$shared" "$config" "$data_root"; do
+    [[ "$(/usr/bin/realpath -m "$path")" == "$root/"* ]] || error "Test path escapes root"
+  done
+  [ -x "$host" ] && [ -r "$shared/source" ] || error "Test package not installed below test root"
+fi
+
 
 if [ "${1:-}" = "--selftest" ]; then
   exec "${host}" --vk-selftest "${2:-60}"
@@ -51,9 +66,12 @@ trap - EXIT
 [ "${#launch[@]}" -ge 5 ] || error "Invalid preparation result"
 id="${launch[0]}"
 pack="${launch[2]}"
+if [ -n "${ROCKNIX_PEANUTS_TEST_ROOT:-}" ]; then
+  [[ "$(/usr/bin/realpath -m "$pack")" == "$root/"* ]] || error "Test pack escapes root"
+fi
 profile="${shared}/profiles/${id}.profile.bin"
 seed="${shared}/profiles/${id}.seed"
-game_profile="${shared}/prepare/tools/dm/games/${id}/game.tsv"
+game_profile="${shared}/prepare/tools/games/${id}/game.tsv"
 if [ -f "${pack}/rocknix-provisional" ]; then
   [ "${ROCKNIX_PEANUTS_EXPERIMENTAL:-0}" = "1" ] || error "Experimental mode is disabled"
   profile="${pack}/profile.bin"
@@ -71,6 +89,11 @@ else
   data="${data_root}/${id}"
 fi
 [ -s "${profile}" ] || error "Missing runtime profile for ${id}"
+if [ -n "${ROCKNIX_PEANUTS_TEST_ROOT:-}" ]; then
+  for path in "$data" "$data"/{save,temp,root,aoc,home,tmp,logs}; do
+    [[ "$(/usr/bin/realpath -m "$path")" == "$root/"* ]] || error "Test data path escapes root"
+  done
+fi
 mkdir -p "${data}"/{save,temp,root,aoc,home,tmp,logs} || exit 2
 
 # Read NAME=VALUE only; never source arbitrary shell code from settings.
@@ -124,6 +147,10 @@ export DM_ROMFS="${launch[3]}"
 if [ -n "${launch[4]}" ]; then export DM_NX_KEYS="${launch[4]}"; fi
 export DM_SAVE="${data}/save" DM_TEMP="${data}/temp" DM_ROOT="${data}/root" DM_AOC_DIR="${data}/aoc" TMPDIR="${data}/tmp"
 export HOME="${data}/home"
+if [ -r /usr/share/turnip/turnip-env.sh ]; then
+  . /usr/share/turnip/turnip-env.sh
+  rocknix_turnip_apply peanuts-native "$(get_setting turnip_driver "${PLATFORM}" "${GAME}")"
+fi
 
 exec 9>"${data}/.running"
 flock -n 9 || error "Game is already running."
@@ -132,7 +159,7 @@ for ((i=5; i+1<${#launch[@]}; i+=2)); do
   [[ "${launch[i]}" =~ ^[0-9]+\.(nup|nsp)$ ]] || error "Invalid DLC index"
   ln -sfn "${launch[i+1]}" "${data}/aoc/${launch[i]}"
 done
-if type set_kill >/dev/null 2>&1; then set_kill set "-9 nxhost_peanuts"; fi
+if [ -z "${ROCKNIX_PEANUTS_TEST_ROOT:-}" ] && type set_kill >/dev/null 2>&1; then set_kill set "-9 nxhost_peanuts"; fi
 cd "${pack}" || exit 2
 log="${data}/logs/$(date +%Y%m%d-%H%M%S).log"
 echo "Peanuts Native: ${id}, log ${log}"
