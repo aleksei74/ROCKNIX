@@ -181,7 +181,17 @@
   BTOP_TOOL="yes"
 
 # Distribution Specific source location
-  DISTRO_MIRROR="https://github.com/UzuCore/rocknix-build-sources/releases/download/sources-v2"
+  # Detect the checked-out fork in CI, including builds inside Docker.
+  case "${GITHUB_REPOSITORY:-$(git -C "${ROOT:-.}" config --get remote.origin.url 2>/dev/null || true)}" in
+    *aleksei74/ROCKNIX|*aleksei74/ROCKNIX.git)
+      DISTRO_MIRROR="https://github.com/aleksei74/rocknix-build-sources/releases/download/sources-v2"
+      DISTRO_MIRROR_FALLBACK="https://github.com/UzuCore/rocknix-build-sources/releases/download/sources-v2"
+      ;;
+    *)
+      DISTRO_MIRROR="https://github.com/UzuCore/rocknix-build-sources/releases/download/sources-v2"
+      DISTRO_MIRROR_FALLBACK="https://github.com/aleksei74/rocknix-build-sources/releases/download/sources-v2"
+      ;;
+  esac
   DISTRO_SRC="https://sources.libreelec.tv/$DISTRO_VERSION"
 
 # Default size of system partition, in MB, eg. 512

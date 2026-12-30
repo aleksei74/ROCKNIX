@@ -14,7 +14,7 @@ env:
 
 jobs:
   check-mirror:
-    if: github.repository == 'UzuCore/ROCKNIXK'
+    if: github.repository == 'UzuCore/ROCKNIXK' || github.repository == 'aleksei74/ROCKNIX'
     runs-on: ubuntu-24.04
     env:
       GH_TOKEN: ${{ secrets.GH_PAT }}
@@ -70,7 +70,8 @@ jobs:
   push-sources:
     name: Push sources
     runs-on: ubuntu-24.04
-    needs: get-sources
+    needs: [check-mirror, get-sources]
+    if: ${{ !cancelled() && needs.check-mirror.result == 'success' && (needs.get-sources.result == 'success' || needs.get-sources.result == 'failure') }}
     env:
       GH_TOKEN: ${{ secrets.GH_PAT }}
     steps:
@@ -100,6 +101,18 @@ jobs:
               if path.is_file() and path.name.endswith(suffixes):
                   if path.stat().st_size == 0:
                       print(f"::warning::Skipping empty source file: {path}")
+                      continue
+                  stamp = Path(str(path) + ".sha256")
+                  if not stamp.is_file():
+                      print(f"::warning::Skipping source without checksum stamp: {path}")
+                      continue
+                  expected = stamp.read_text().strip().lower()
+                  digest = hashlib.sha256()
+                  with path.open("rb") as source:
+                      for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                          digest.update(chunk)
+                  if digest.hexdigest() != expected:
+                      print(f"::warning::Skipping source with invalid checksum: {path}")
                       continue
                   groups.setdefault(path.name, []).append(path)
 
@@ -147,7 +160,7 @@ jobs:
           artifacts: ${{ env.ARTIFACTS }}
           allowUpdates: true
           replacesArtifacts: false
-          artifactErrorsFailBuild: false
+          artifactErrorsFailBuild: true
           makeLatest: false
           prerelease: true
           token: ${{ secrets.GH_PAT }}
