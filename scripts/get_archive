@@ -29,7 +29,8 @@ unset LD_LIBRARY_PATH
 rm -f "${STAMP_URL}" "${STAMP_SHA}"
 
 PKG_URLS="${PKG_URL}"
-for mirror in "${DISTRO_MIRROR:-}" "${DISTRO_MIRROR_FALLBACK:-}"; do
+# Fallbacks are a space-separated list of public mirror base URLs.
+for mirror in "${DISTRO_MIRROR:-}" "${DISTRO_MIRROR_FALLBACK:-}" ${DISTRO_MIRROR_FALLBACKS:-}; do
   [ -n "${mirror}" ] || continue
   url="${mirror%/}/${PKG_SOURCE_NAME}"
   case " ${PKG_URLS} " in

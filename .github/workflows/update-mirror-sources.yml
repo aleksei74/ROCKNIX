@@ -14,19 +14,28 @@ env:
 
 jobs:
   check-mirror:
-    if: github.repository == 'UzuCore/ROCKNIXK' || github.repository == 'aleksei74/ROCKNIX'
+    if: github.event_name != 'schedule' || github.ref_name == 'dev'
     runs-on: ubuntu-24.04
     env:
       GH_TOKEN: ${{ secrets.GH_PAT }}
+    outputs:
+      enabled: ${{ steps.access.outputs.enabled }}
     steps:
       - name: Check mirror access
+        id: access
         run: |
+          if [ -z "${GH_TOKEN}" ]; then
+            echo "Source mirror is not configured (GH_PAT missing)."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           test "$(gh api "repos/${GITHUB_REPOSITORY_OWNER}/${SOURCES_REPO}" --jq '.permissions.push')" = true
           gh release view sources-v2 --repo "${GITHUB_REPOSITORY_OWNER}/${SOURCES_REPO}" >/dev/null
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
 
   get-sources:
     needs: check-mirror
-    if: github.event_name != 'schedule' || github.ref_name == 'dev'
+    if: needs.check-mirror.outputs.enabled == 'true'
     name: Get sources (${{ matrix.device }})
     runs-on: ubuntu-24.04
     env:
@@ -71,7 +80,7 @@ jobs:
     name: Push sources
     runs-on: ubuntu-24.04
     needs: [check-mirror, get-sources]
-    if: ${{ !cancelled() && needs.check-mirror.result == 'success' && (needs.get-sources.result == 'success' || needs.get-sources.result == 'failure') }}
+    if: ${{ !cancelled() && needs.check-mirror.outputs.enabled == 'true' && needs.check-mirror.result == 'success' && (needs.get-sources.result == 'success' || needs.get-sources.result == 'failure') }}
     env:
       GH_TOKEN: ${{ secrets.GH_PAT }}
     steps:

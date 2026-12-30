@@ -181,17 +181,35 @@
   BTOP_TOOL="yes"
 
 # Distribution Specific source location
-  # Detect the checked-out fork in CI, including builds inside Docker.
-  case "${GITHUB_REPOSITORY:-$(git -C "${ROOT:-.}" config --get remote.origin.url 2>/dev/null || true)}" in
-    *aleksei74/ROCKNIX|*aleksei74/ROCKNIX.git)
-      DISTRO_MIRROR="https://github.com/aleksei74/rocknix-build-sources/releases/download/sources-v2"
-      DISTRO_MIRROR_FALLBACK="https://github.com/UzuCore/rocknix-build-sources/releases/download/sources-v2"
-      ;;
-    *)
-      DISTRO_MIRROR="https://github.com/UzuCore/rocknix-build-sources/releases/download/sources-v2"
-      DISTRO_MIRROR_FALLBACK="https://github.com/aleksei74/rocknix-build-sources/releases/download/sources-v2"
-      ;;
-  esac
+  # GitHub Actions exposes the owner directly; Docker/local builds can use origin.
+  _mirror_owner="${GITHUB_REPOSITORY_OWNER:-}"
+  if [ -z "${_mirror_owner}" ] && [ -n "${GITHUB_REPOSITORY:-}" ]; then
+    _mirror_owner="${GITHUB_REPOSITORY%%/*}"
+  fi
+  if [ -z "${_mirror_owner}" ]; then
+    _mirror_origin="$(git -C "${ROOT:-.}" config --get remote.origin.url 2>/dev/null || true)"
+    if [[ "${_mirror_origin}" =~ ^(https://github\.com/|http://github\.com/|git@github\.com:|ssh://git@github\.com/)([A-Za-z0-9][A-Za-z0-9-]*)/ ]]; then
+      _mirror_owner="${BASH_REMATCH[2]}"
+    fi
+  fi
+  if ! [[ "${_mirror_owner}" =~ ^[A-Za-z0-9][A-Za-z0-9-]*$ ]]; then
+    _mirror_owner="UzuCore"
+  fi
+  _mirror_repo="${SOURCES_REPO:-rocknix-build-sources}"
+  if ! [[ "${_mirror_repo}" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]]; then
+    _mirror_repo="rocknix-build-sources"
+  fi
+  DISTRO_MIRROR="https://github.com/${_mirror_owner}/${_mirror_repo}/releases/download/sources-v2"
+
+  # Shared, public mirror fallbacks remain independent of the current fork.
+  DISTRO_MIRROR_FALLBACKS=""
+  for _fallback_owner in UzuCore aleksei74; do
+    if [ "${_fallback_owner,,}" = "${_mirror_owner,,}" ] && [ "${_mirror_repo}" = "rocknix-build-sources" ]; then
+      continue
+    fi
+    DISTRO_MIRROR_FALLBACKS="${DISTRO_MIRROR_FALLBACKS:+${DISTRO_MIRROR_FALLBACKS} }https://github.com/${_fallback_owner}/rocknix-build-sources/releases/download/sources-v2"
+  done
+  unset _mirror_owner _mirror_origin _mirror_repo _fallback_owner
   DISTRO_SRC="https://sources.libreelec.tv/$DISTRO_VERSION"
 
 # Default size of system partition, in MB, eg. 512
