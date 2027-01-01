@@ -2,11 +2,11 @@
 # Copyright (C) 2024-present ROCKNIX (https://github.com/ROCKNIX)
 
 PKG_NAME="vita3k-sa"
-PKG_VERSION="ba5c2029c96a08db63cfe04736156af481d9c137"
+PKG_VERSION="51b2c0be542a3367ff73aa56a885900555b58578" # build 4836
 PKG_LICENSE="GPL-2.0-or-later"
 PKG_SITE="https://github.com/Vita3K/Vita3K"
 PKG_URL="${PKG_SITE}.git"
-PKG_DEPENDS_TARGET="toolchain libevdev SDL2 qt6 mesa libcom-err openssl zlib"
+PKG_DEPENDS_TARGET="toolchain libevdev SDL3 qt6 mesa libcom-err openssl zlib"
 PKG_LONGDESC="PS VITA Emulator"
 
 if [ ! "${OPENGL}" = "no" ]; then
@@ -33,6 +33,9 @@ esac
 
 PKG_CMAKE_OPTS_TARGET+=" -DCMAKE_BUILD_TYPE=Release \
                          -DBUILD_SHARED_LIBS=OFF \
+                         -DVITA3K_USE_SYSTEM_SDL=ON \
+                         -DVITA3K_ROCKNIX=ON \
+                         -DQT_HOST_PATH=${TOOLCHAIN}/usr/local/qt6 \
                          -DUSE_DISCORD_RICH_PRESENCE=OFF \
                          -DUSE_VITA3K_UPDATE=OFF \
                          -DUSE_LTO=NEVER \
@@ -53,7 +56,8 @@ makeinstall_target() {
     cp -a ${PKG_DIR}/config/config.yml ${INSTALL}/usr/config/vita3k
     cp -a ${PKG_BUILD}/.${TARGET_NAME}/bin/shaders-builtin ${INSTALL}/usr/config/vita3k
     cp -a ${PKG_BUILD}/.${TARGET_NAME}/bin/data ${INSTALL}/usr/config/vita3k
-    cp -a ${PKG_BUILD}/.${TARGET_NAME}/bin/lang ${INSTALL}/usr/config/vita3k
+    cp -a ${PKG_BUILD}/.${TARGET_NAME}/bin/translations ${INSTALL}/usr/config/vita3k
+    cp -a ${PKG_BUILD}/.${TARGET_NAME}/bin/icons ${INSTALL}/usr/config/vita3k
 
   mkdir -p ${INSTALL}/storage/bios/vita3k
 }

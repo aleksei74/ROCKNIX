@@ -1,0 +1,1153 @@
+--- a/src/tests/CMakeLists.txt
++++ b/src/tests/CMakeLists.txt
+@@ -49,6 +49,7 @@
+     video_core/frame_pacer.cpp
+     video_core/nx2_stutter_trace.cpp
+     video_core/depth_image_reuse.cpp
++    video_core/image_view_reuse.cpp
+     video_core/back_idle_trace.cpp
+     video_core/list_macro_trace.cpp
+     video_core/line_stipple_factor.cpp
+--- /dev/null
++++ b/src/tests/video_core/image_view_reuse.cpp
+@@ -0,0 +1,569 @@
++// SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++#include <array>
++#include <stdexcept>
++#include <type_traits>
++#include <utility>
++#include <vector>
++
++#include <catch2/catch_test_macros.hpp>
++
++#include "video_core/renderer_vulkan/vk_state_tracker.h"
++
++#include "tests/video_core/vulkan_test_device.h"
++#include "video_core/renderer_vulkan/blit_image.h"
++#include "video_core/renderer_vulkan/vk_descriptor_pool.h"
++#include "video_core/renderer_vulkan/vk_render_pass_cache.h"
++#include "video_core/renderer_vulkan/vk_scheduler.h"
++#include "video_core/renderer_vulkan/vk_staging_buffer_pool.h"
++#include "video_core/renderer_vulkan/vk_texture_cache.h"
++#include "video_core/renderer_vulkan/vk_update_descriptor.h"
++#include "video_core/texture_cache/depth_image_reuse.h"
++#include "video_core/texture_cache/image_view_info.h"
++#include "video_core/vulkan_common/image_view_reuse.h"
++#include "video_core/vulkan_common/vulkan_memory_allocator.h"
++
++namespace {
++
++using Vulkan::ImageViewCreateInfo;
++using Vulkan::ImageViewKey;
++
++/// Stands in for vk::ImageView and vk::Image: owns a number and notes when it is destroyed.
++class Fake {
++public:
++    Fake() = default;
++    Fake(int id_, std::vector<int>& destroyed_) : id{id_}, destroyed{&destroyed_} {}
++    Fake(Fake&& other) noexcept : id{std::exchange(other.id, 0)}, destroyed{other.destroyed} {}
++    Fake& operator=(Fake&& other) noexcept {
++        Release();
++        id = std::exchange(other.id, 0);
++        destroyed = other.destroyed;
++        return *this;
++    }
++    ~Fake() {
++        Release();
++    }
++    explicit operator bool() const noexcept {
++        return id != 0;
++    }
++    int operator*() const noexcept {
++        return id;
++    }
++
++private:
++    void Release() noexcept {
++        if (id != 0) {
++            destroyed->push_back(id);
++        }
++        id = 0;
++    }
++
++    int id{};
++    std::vector<int>* destroyed{};
++};
++
++using KeptViews = Vulkan::KeptImageViews<Fake>;
++using Destroyed = std::vector<int>;
++
++static_assert(std::is_nothrow_move_constructible_v<KeptViews>);
++static_assert(std::is_nothrow_move_assignable_v<KeptViews>);
++
++/// The members of Vulkan::RecycledImage, in their order.
++struct Recycled {
++    Fake image;
++    KeptViews views;
++};
++
++VkImage FakeImage(u64 value) {
++    return (VkImage)value;
++}
++
++ImageViewKey Key(u64 image, u32 level = 0) {
++    return ImageViewKey{
++        .image = FakeImage(image),
++        .type = VK_IMAGE_VIEW_TYPE_2D,
++        .format = VK_FORMAT_A8B8G8R8_UNORM_PACK32,
++        .r = VK_COMPONENT_SWIZZLE_R,
++        .g = VK_COMPONENT_SWIZZLE_G,
++        .b = VK_COMPONENT_SWIZZLE_B,
++        .a = VK_COMPONENT_SWIZZLE_A,
++        .aspect = VK_IMAGE_ASPECT_COLOR_BIT,
++        .level = level,
++        .levels = 1,
++        .layer = 0,
++        .layers = 1,
++        .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
++        .astc_unorm8 = false,
++    };
++}
++
++/// The view of a texture header with the plain swizzle. ImageViewInfo's own constructor makes a
++/// render target's, which is attached, and so made, at once.
++VideoCommon::ImageViewInfo TextureViewInfo(VideoCore::Surface::PixelFormat format) {
++    VideoCommon::ImageViewInfo info;
++    info.type = VideoCommon::ImageViewType::e2D;
++    info.format = format;
++    info.range = {{0, 0}, {1, 1}};
++    return info;
++}
++
++void Add(KeptViews& kept, const ImageViewKey& key, int id, Destroyed& destroyed) {
++    Fake view{id, destroyed};
++    REQUIRE(kept.Add(key, view));
++    REQUIRE_FALSE(view);
++}
++
++/// A texture cache runtime on the machine's own Vulkan device.
++struct TestRuntime {
++    /// False where the transient image pool, and with it the kept views, does not exist.
++    [[nodiscard]] bool KeepsViews() {
++        runtime.TickFrame(); // makes the pool
++        return runtime.TransientImageReuseEnabled();
++    }
++
++    /// False where the pool exists but never takes colour images (a device that turns colour
++    /// compression off): there a colour image keeps no views and is not handed on.
++    [[nodiscard]] bool PoolsColorImages() const {
++        return !device.DisablesColorCompression();
++    }
++
++    /// The same life of a colour image where the pool leaves colour images out: its views stay
++    /// with their owners, the image is destroyed with its object, and the next one is new.
++    void CheckColorImageIsLeftOut(const VideoCommon::ImageInfo& info,
++                                  const VideoCommon::ImageViewInfo& view_info) {
++        constexpr auto Texture = Shader::TextureType::Color2D;
++        Vulkan::Image first(runtime, info, 0x100000, 0);
++        REQUIRE_FALSE(first.OutOfMemory());
++        {
++            Vulkan::ImageView view(runtime, view_info, VideoCommon::ImageId{}, first);
++            const VkImageView made = view.Handle(Texture);
++            REQUIRE(made != VK_NULL_HANDLE);
++            first.KeepViews(view);
++            // Still the view's own: asking again makes no new one.
++            CHECK(view.Handle(Texture) == made);
++        }
++        CHECK(first.NumKeptViews() == 0);
++        runtime.RetireTransientImages(first);
++        // Not taken: it is still here, so the next image cannot be the same one.
++        REQUIRE(first.Handle() != VK_NULL_HANDLE);
++        Vulkan::Image second(runtime, info, 0x200000, 0);
++        REQUIRE_FALSE(second.OutOfMemory());
++        CHECK(second.Handle() != first.Handle());
++        CHECK(second.NumKeptViews() == 0);
++    }
++
++    VideoCore::Tests::VulkanTestDevice test;
++    Vulkan::Device& device{*test.device};
++    Vulkan::MemoryAllocator allocator{device};
++    Vulkan::StateTracker tracker;
++    Vulkan::Scheduler scheduler{device, tracker};
++    Vulkan::StagingBufferPool staging{device, allocator, scheduler, nullptr, 8};
++    Vulkan::DescriptorPool descriptors{device, scheduler};
++    Vulkan::BlitImageHelper blit{device, scheduler, tracker, descriptors};
++    Vulkan::RenderPassCache render_passes{device};
++    Vulkan::UpdateDescriptorQueue queue{device,
++                                        Vulkan::UpdateDescriptorQueue::COMPUTE_FRAME_PAYLOAD_SIZE};
++    Vulkan::TextureCacheRuntime runtime{device, scheduler, allocator, staging, blit, render_passes,
++                                        descriptors, queue};
++};
++
++} // Anonymous namespace
++
++TEST_CASE("A sampled view loses only its storage usage", "[video_core][image_view_reuse]") {
++    constexpr VkImageUsageFlags sampled =
++        VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
++    CHECK(Vulkan::UsageWithoutStorage(sampled | VK_IMAGE_USAGE_STORAGE_BIT) == sampled);
++    CHECK(Vulkan::UsageWithoutStorage(sampled) == sampled);
++    // A view must keep a usage it can be made for.
++    CHECK(Vulkan::UsageWithoutStorage(VK_IMAGE_USAGE_STORAGE_BIT) == VK_IMAGE_USAGE_STORAGE_BIT);
++}
++
++TEST_CASE("The next image made from a pooled one uses its views again",
++          "[video_core][vulkan][texture_cache][image_view_reuse]") {
++    TestRuntime context;
++    if (!context.KeepsViews()) {
++        SKIP("No transient image pool on this device");
++    }
++    auto& runtime = context.runtime;
++
++    VideoCommon::ImageInfo info;
++    info.format = VideoCore::Surface::PixelFormat::A8B8G8R8_UNORM;
++    info.type = VideoCommon::ImageType::e2D;
++    info.size = {64, 64, 1};
++    info.resources = {1, 1};
++    const VideoCommon::ImageViewInfo view_info = TextureViewInfo(info.format);
++    REQUIRE_FALSE(view_info.IsRenderTarget());
++    constexpr auto Texture = Shader::TextureType::Color2D;
++    if (!context.PoolsColorImages()) {
++        context.CheckColorImageIsLeftOut(info, view_info);
++        return;
++    }
++
++    Vulkan::Image first(runtime, info, 0x100000, 0);
++    REQUIRE_FALSE(first.OutOfMemory());
++    const VkImage host_image = first.Handle();
++    VkImageView host_view{};
++    {
++        Vulkan::ImageView view(runtime, view_info, VideoCommon::ImageId{}, first);
++        host_view = view.Handle(Texture);
++        REQUIRE(host_view != VK_NULL_HANDLE);
++        REQUIRE(view.StorageView(Texture, Shader::ImageFormat::Typeless, false) != VK_NULL_HANDLE);
++        first.KeepViews(view);
++    }
++    // Not the storage view: it went with its owner.
++    CHECK(first.NumKeptViews() == 1);
++    runtime.RetireTransientImages(first);
++    CHECK(first.NumKeptViews() == 0);
++
++    Vulkan::Image second(runtime, info, 0x200000, 0);
++    REQUIRE(second.Handle() == host_image);
++    CHECK(second.NumKeptViews() == 1);
++    // Another format of the same image needs a view of its own. Without a format list images are
++    // not mutable, and Vulkan allows no such view (VUID-VkImageViewCreateInfo-image-12397).
++    if (context.device.IsKhrImageFormatListSupported()) {
++        Vulkan::ImageView other(runtime,
++                                TextureViewInfo(VideoCore::Surface::PixelFormat::A8B8G8R8_SRGB),
++                                VideoCommon::ImageId{}, second);
++        CHECK(second.NumKeptViews() == 1);
++        const VkImageView other_view = other.Handle(Texture);
++        REQUIRE(other_view != VK_NULL_HANDLE);
++        CHECK(other_view != host_view);
++    }
++    Vulkan::ImageView again(runtime, view_info, VideoCommon::ImageId{}, second);
++    CHECK(second.NumKeptViews() == 0);
++    CHECK(again.Handle(Texture) == host_view);
++}
++
++TEST_CASE("A render target's views go to the next render target and to a texture",
++          "[video_core][vulkan][texture_cache][image_view_reuse]") {
++    TestRuntime context;
++    if (!context.KeepsViews()) {
++        SKIP("No transient image pool on this device");
++    }
++    auto& runtime = context.runtime;
++
++    VideoCommon::ImageInfo info;
++    info.format = VideoCore::Surface::PixelFormat::A8B8G8R8_UNORM;
++    info.type = VideoCommon::ImageType::e2D;
++    info.size = {64, 64, 1};
++    info.resources = {1, 1};
++    const VideoCommon::ImageViewInfo target_info(VideoCommon::ImageViewType::e2D, info.format,
++                                                 {{0, 0}, {1, 1}});
++    REQUIRE(target_info.IsRenderTarget());
++    if (!context.PoolsColorImages()) {
++        context.CheckColorImageIsLeftOut(info, target_info);
++        return;
++    }
++
++    Vulkan::Image first(runtime, info, 0x100000, 0);
++    REQUIRE_FALSE(first.OutOfMemory());
++    const VkImage host_image = first.Handle();
++    VkImageView attached{};
++    VkImageView sampled{};
++    {
++        Vulkan::ImageView target(runtime, target_info, VideoCommon::ImageId{}, first);
++        attached = target.RenderTarget();
++        REQUIRE(attached != VK_NULL_HANDLE);
++        // As a blit reads it. This one is made when it is asked for.
++        sampled = target.Handle(Shader::TextureType::Color2D);
++        REQUIRE(sampled != VK_NULL_HANDLE);
++        REQUIRE(sampled != attached);
++        first.KeepViews(target);
++    }
++    CHECK(first.NumKeptViews() == 2);
++    runtime.RetireTransientImages(first);
++    CHECK(first.NumKeptViews() == 0);
++
++    Vulkan::Image second(runtime, info, 0x200000, 0);
++    REQUIRE(second.Handle() == host_image);
++    CHECK(second.NumKeptViews() == 2);
++    // A render target takes only the view it is attached with.
++    Vulkan::ImageView target(runtime, target_info, VideoCommon::ImageId{}, second);
++    CHECK(second.NumKeptViews() == 1);
++    CHECK(target.RenderTarget() == attached);
++    // The other one serves a texture of the same format.
++    Vulkan::ImageView texture(runtime, TextureViewInfo(info.format), VideoCommon::ImageId{},
++                              second);
++    CHECK(second.NumKeptViews() == 0);
++    CHECK(texture.Handle(Shader::TextureType::Color2D) == sampled);
++}
++
++TEST_CASE("An image leaves its views behind when the depth image pool takes it",
++          "[video_core][vulkan][texture_cache][image_view_reuse]") {
++    TestRuntime context;
++    if (!context.KeepsViews()) {
++        SKIP("No transient image pool on this device");
++    }
++    auto& runtime = context.runtime;
++
++    // What the depth image pool takes: a layered shadow map.
++    VideoCommon::ImageInfo info;
++    info.format = VideoCore::Surface::PixelFormat::D32_FLOAT;
++    info.type = VideoCommon::ImageType::e2D;
++    info.size = {64, 64, 1};
++    info.resources = {1, 2};
++    info.native_tiling = true;
++    const VideoCommon::ImageViewInfo view_info(VideoCommon::ImageViewType::e2DArray, info.format,
++                                               {{0, 0}, {1, 2}});
++
++    Vulkan::Image image(runtime, info, 0x100000, 0);
++    REQUIRE_FALSE(image.OutOfMemory());
++    {
++        Vulkan::ImageView view(runtime, view_info, VideoCommon::ImageId{}, image);
++        REQUIRE(view.Handle(Shader::TextureType::ColorArray2D) != VK_NULL_HANDLE);
++        image.KeepViews(view);
++    }
++    REQUIRE(image.NumKeptViews() == 1);
++    VideoCommon::DepthImageReusePool<Vulkan::vk::Image> pool;
++    image.RecycleDepthImage(pool);
++    CHECK(image.NumKeptViews() == 0);
++}
++
++TEST_CASE("A view is created with everything its key says", "[video_core][image_view_reuse]") {
++    ImageViewKey key = Key(7);
++    key.type = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
++    key.g = VK_COMPONENT_SWIZZLE_ONE;
++    key.level = 2;
++    key.levels = 3;
++    key.layer = 4;
++    key.layers = 5;
++    const ImageViewCreateInfo plain{key};
++    CHECK(plain.view.pNext == &plain.usage);
++    CHECK(plain.usage.pNext == nullptr);
++    CHECK(plain.usage.usage == key.usage);
++    CHECK(plain.view.flags == 0);
++    CHECK(plain.view.image == key.image);
++    CHECK(plain.view.viewType == key.type);
++    CHECK(plain.view.format == key.format);
++    CHECK(plain.view.components.r == key.r);
++    CHECK(plain.view.components.g == key.g);
++    CHECK(plain.view.components.b == key.b);
++    CHECK(plain.view.components.a == key.a);
++    CHECK(plain.view.subresourceRange.aspectMask == key.aspect);
++    CHECK(plain.view.subresourceRange.baseMipLevel == 2);
++    CHECK(plain.view.subresourceRange.levelCount == 3);
++    CHECK(plain.view.subresourceRange.baseArrayLayer == 4);
++    CHECK(plain.view.subresourceRange.layerCount == 5);
++
++    key.astc_unorm8 = true;
++    const ImageViewCreateInfo astc{key};
++    CHECK(astc.view.pNext == &astc.astc_decode_mode);
++    CHECK(astc.astc_decode_mode.pNext == &astc.usage);
++    CHECK(astc.astc_decode_mode.decodeMode == VK_FORMAT_R8G8B8A8_UNORM);
++}
++
++TEST_CASE("A kept view comes back only for the same key", "[video_core][image_view_reuse]") {
++    Destroyed destroyed;
++    KeptViews kept;
++    Add(kept, Key(7), 1, destroyed);
++
++    std::array<ImageViewKey, 14> others;
++    others.fill(Key(7));
++    others[0].image = FakeImage(8);
++    others[1].type = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
++    others[2].format = VK_FORMAT_A8B8G8R8_SRGB_PACK32;
++    others[3].r = VK_COMPONENT_SWIZZLE_G;
++    others[4].g = VK_COMPONENT_SWIZZLE_ZERO;
++    others[5].b = VK_COMPONENT_SWIZZLE_ZERO;
++    others[6].a = VK_COMPONENT_SWIZZLE_ONE;
++    others[7].aspect = VK_IMAGE_ASPECT_DEPTH_BIT;
++    others[8].level = 1;
++    others[9].levels = 2;
++    others[10].layer = 1;
++    others[11].layers = 2;
++    others[12].usage |= VK_IMAGE_USAGE_STORAGE_BIT;
++    others[13].astc_unorm8 = true;
++    for (const ImageViewKey& other : others) {
++        CHECK_FALSE(kept.Take(other));
++    }
++    {
++        const Fake back = kept.Take(Key(7));
++        CHECK(*back == 1);
++        CHECK(destroyed.empty());
++    }
++    CHECK(destroyed == Destroyed{1});
++    CHECK_FALSE(kept.Take(Key(7)));
++}
++
++TEST_CASE("Two equal views have two owners", "[video_core][image_view_reuse]") {
++    Destroyed destroyed;
++    KeptViews kept;
++    Add(kept, Key(7), 1, destroyed);
++    Add(kept, Key(7), 2, destroyed);
++    const Fake first = kept.Take(Key(7));
++    const Fake second = kept.Take(Key(7));
++    CHECK(*first == 1);
++    CHECK(*second == 2);
++    CHECK_FALSE(kept.Take(Key(7)));
++}
++
++TEST_CASE("Views the GPU may use are never dropped for room", "[video_core][image_view_reuse]") {
++    Destroyed destroyed;
++    KeptViews kept;
++    Fake empty;
++    CHECK_FALSE(kept.Add(Key(7), empty));
++    for (u32 i = 0; i < KeptViews::MaxViews; ++i) {
++        Add(kept, Key(7, i), static_cast<int>(i) + 1, destroyed);
++    }
++    Fake extra{99, destroyed};
++    CHECK_FALSE(kept.Add(Key(7), extra));
++    CHECK(*extra == 99);
++    CHECK(kept.Size() == KeptViews::MaxViews);
++    CHECK(destroyed.empty());
++}
++
++TEST_CASE("Views nobody took in a life make room for its own", "[video_core][image_view_reuse]") {
++    Destroyed destroyed;
++    KeptViews pooled;
++    for (u32 i = 0; i < KeptViews::MaxViews; ++i) {
++        Add(pooled, Key(7, i), static_cast<int>(i) + 1, destroyed);
++    }
++    KeptViews kept;
++    kept.Absorb(std::move(pooled));
++    // One is used in this life and comes back: it is no longer idle.
++    Fake used = kept.Take(Key(7, 0));
++    REQUIRE(kept.Add(Key(7, 0), used));
++    for (u32 i = 0; i < KeptViews::MaxViews - 1; ++i) {
++        Add(kept, Key(7, 100 + i), 100 + static_cast<int>(i), destroyed);
++    }
++    CHECK(destroyed == Destroyed{2, 3, 4, 5, 6, 7, 8});
++    CHECK(kept.Size() == KeptViews::MaxViews);
++
++    // Now all of them may be in use.
++    Fake extra{99, destroyed};
++    CHECK_FALSE(kept.Add(Key(7), extra));
++    CHECK(*kept.Take(Key(7, 0)) == 1);
++}
++
++TEST_CASE("Two images bring at most eight views each", "[video_core][image_view_reuse]") {
++    constexpr u32 Max = KeptViews::MaxViews;
++    Destroyed destroyed;
++    KeptViews lists[2];
++    for (u32 list = 0; list < 2; ++list) {
++        for (u32 level = 0; level < Max; ++level) {
++            Add(lists[list], Key(list + 1, level), static_cast<int>(list * Max + level + 1),
++                destroyed);
++        }
++    }
++    KeptViews joined;
++    joined.Absorb(lists[0].TakeImage(FakeImage(1)));
++    joined.Absorb(lists[1].TakeImage(FakeImage(2)));
++    CHECK(joined.Size() == 2 * Max);
++    CHECK(destroyed.empty());
++
++    SECTION("Unused, they part again with their images") {
++        CHECK(joined.TakeImage(FakeImage(1)).Size() == Max);
++        CHECK(joined.TakeImage(FakeImage(2)).Size() == Max);
++        CHECK(joined.Empty());
++    }
++    SECTION("The first view added brings the list down to eight") {
++        Add(joined, Key(2, Max), 100, destroyed);
++        CHECK(joined.Size() == Max);
++        CHECK(destroyed.size() == Max + 1);
++    }
++}
++
++TEST_CASE("Views follow their own image into the pool and back",
++          "[video_core][image_view_reuse]") {
++    Destroyed destroyed;
++    ImageViewKey array = Key(7);
++    array.type = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
++    KeptViews image_views;
++    Add(image_views, Key(7), 1, destroyed);
++    Add(image_views, Key(8), 2, destroyed); // The scaled image's
++    Add(image_views, array, 3, destroyed);
++
++    KeptViews original = image_views.TakeImage(FakeImage(7));
++    CHECK(original.Size() == 2);
++    CHECK(image_views.Size() == 1);
++    CHECK(image_views.TakeImage(FakeImage(9)).Empty());
++    KeptViews scaled = image_views.TakeImage(FakeImage(8));
++    CHECK(scaled.Size() == 1);
++    CHECK(image_views.Empty());
++
++    KeptViews next_life;
++    next_life.Absorb(std::move(original));
++    next_life.Absorb(std::move(scaled));
++    CHECK(next_life.Size() == 3);
++    CHECK(destroyed.empty());
++    CHECK(*next_life.Take(array) == 3);
++    CHECK(*next_life.Take(Key(7)) == 1);
++    CHECK(*next_life.Take(Key(8)) == 2);
++}
++
++TEST_CASE("The transient pool hands an image's views on and destroys them before it",
++          "[video_core][image_view_reuse]") {
++    using Pool = VideoCommon::TransientImageReusePool<Recycled>;
++    constexpr VideoCommon::TransientImageReuseKey key{
++        .format = 16, .width = 1280, .height = 720, .layers = 1, .levels = 1, .samples = 1};
++    VideoCommon::TransientImageReuseKey other = key;
++    other.height = 721;
++    Destroyed destroyed;
++    Pool pool;
++    pool.Configure(100, 3, 2);
++    const auto recycle = [&](const VideoCommon::TransientImageReuseKey& image_key, int image,
++                             u64 bytes) {
++        Recycled entry{.image = Fake{image, destroyed}, .views = {}};
++        Add(entry.views, Key(static_cast<u64>(image)), image + 1, destroyed);
++        const bool taken = pool.Recycle(image_key, entry, bytes);
++        CHECK(static_cast<bool>(entry.image) == !taken);
++        CHECK(entry.views.Empty() == taken);
++        return taken;
++    };
++    REQUIRE(recycle(key, 10, 30));
++    REQUIRE(recycle(other, 20, 30));
++    REQUIRE(recycle(key, 30, 30));
++
++    // One from the middle: the others stay whole.
++    {
++        Recycled taken = pool.Acquire(other);
++        CHECK(*taken.image == 20);
++        CHECK(destroyed.empty());
++        CHECK(*taken.views.Take(Key(20)) == 21);
++    }
++    CHECK(destroyed == Destroyed{21, 20});
++    {
++        Recycled taken = pool.Acquire(key);
++        CHECK(*taken.image == 30);
++        CHECK(taken.views.Size() == 1);
++    }
++    CHECK(destroyed == Destroyed{21, 20, 31, 30});
++    destroyed.clear();
++
++    // Over the limit: the oldest goes, its view first.
++    REQUIRE(recycle(key, 40, 30));
++    REQUIRE(recycle(key, 50, 30));
++    REQUIRE(recycle(key, 60, 30));
++    CHECK(destroyed == Destroyed{11, 10});
++    destroyed.clear();
++
++    // Refused: it stays with the caller.
++    CHECK_FALSE(recycle(key, 70, 101));
++    CHECK(destroyed == Destroyed{71, 70});
++    destroyed.clear();
++
++    // Memory pressure takes them all.
++    pool.TakeEntries().clear();
++    CHECK(destroyed.size() == 6);
++    CHECK(pool.Size() == 0);
++}
++
++TEST_CASE("An image whose constructor throws destroys the views it was given first",
++          "[video_core][image_view_reuse]") {
++    // The member order of Vulkan::Image.
++    struct Holder {
++        Fake image;
++        KeptViews views;
++        explicit Holder(Recycled&& recycled) {
++            image = std::move(recycled.image);
++            views.Absorb(std::move(recycled.views));
++            throw std::runtime_error{"out of memory"};
++        }
++    };
++    Destroyed destroyed;
++    Recycled recycled{.image = Fake{10, destroyed}, .views = {}};
++    Add(recycled.views, Key(10), 1, destroyed);
++    CHECK_THROWS_AS(Holder{std::move(recycled)}, std::runtime_error);
++    CHECK(destroyed == Destroyed{1, 10});
++}
+--- a/src/video_core/CMakeLists.txt
++++ b/src/video_core/CMakeLists.txt
+@@ -268,6 +268,7 @@
+     vulkan_common/descriptor_limits.h
+     vulkan_common/device_buffer_pool.h
+     vulkan_common/graphics_pipeline_library_policy.h
++    vulkan_common/image_view_reuse.h
+     vulkan_common/integrated_vram_cap.h
+     vulkan_common/push_descriptor_policy.h
+     vulkan_common/ffx_files.h
+--- a/src/video_core/renderer_vulkan/vk_texture_cache.cpp
++++ b/src/video_core/renderer_vulkan/vk_texture_cache.cpp
+@@ -4098,7 +4098,7 @@
+     }
+ }
+ 
+-vk::Image TextureCacheRuntime::AcquireTransientImage(
++RecycledImage TextureCacheRuntime::AcquireTransientImage(
+     const VideoCommon::TransientImageReuseKey& key) {
+     if (!key.IsValid()) {
+         return {};
+@@ -4291,7 +4291,9 @@
+         if (!format_override && runtime_.TransientImageReuseEnabled()) {
+             original_reuse_key = MakeTransientImageReuseKey(device, host, view_formats);
+             if (!original_image && original_reuse_key.IsValid()) {
+-                original_image = runtime_.AcquireTransientImage(original_reuse_key);
++                RecycledImage reused = runtime_.AcquireTransientImage(original_reuse_key);
++                original_image = std::move(reused.image);
++                kept_views.Absorb(std::move(reused.views));
+             }
+         }
+         if (original_image) {
+@@ -4452,6 +4454,8 @@
+         std::ranges::any_of(storage_layer_views, has_view)) {
+         return;
+     }
++    // This pool keeps no views. They go first: once it has the image, it may destroy it.
++    kept_views.Clear();
+     const auto memory = original_image.GetMemoryBlock();
+     const VkImage handle = *original_image;
+     if (pool.Recycle(*key, original_image, (std::max)(memory.size, memory.block_size)) &&
+@@ -4460,7 +4464,7 @@
+     }
+ }
+ 
+-void Image::RecycleTransientImages(VideoCommon::TransientImageReusePool<vk::Image>& pool) {
++void Image::RecycleTransientImages(VideoCommon::TransientImageReusePool<RecycledImage>& pool) {
+     if (host_level_offset != 0 ||
+         True(flags & (VideoCommon::ImageFlagBits::Remapped | VideoCommon::ImageFlagBits::Sparse |
+                       VideoCommon::ImageFlagBits::Unbacked)) ||
+@@ -4477,27 +4481,77 @@
+     // Destroy views and framebuffers attached to these images before pooling the VkImage handles.
+     scale_framebuffer.reset();
+     normal_framebuffer.reset();
++    for (ImageView* const view : {scale_view.get(), normal_view.get()}) {
++        if (view != nullptr) {
++            KeepViews(*view);
++        }
++    }
+     scale_view.reset();
+     normal_view.reset();
+     storage_image_views.clear();
+     raw_storage_image_views.clear();
+     storage_layer_views.clear();
+ 
++    const auto recycle = [&](const VideoCommon::TransientImageReuseKey& key, vk::Image& image) {
++        const auto memory = image.GetMemoryBlock();
++        const VkImage handle = *image;
++        RecycledImage recycled{
++            .image = std::move(image),
++            .views = kept_views.TakeImage(handle),
++        };
++        if (!pool.Recycle(key, recycled, memory.size)) {
++            // Destroyed with this object, as without the pool.
++            image = std::move(recycled.image);
++        } else if (ENABLE_MSAA_RESOLVE_CONSUME && runtime != nullptr) {
++            runtime->EraseResolveShadow(handle);
++        }
++    };
+     if (can_original) {
+-        const auto memory = original_image.GetMemoryBlock();
+-        const VkImage handle = *original_image;
+-        if (pool.Recycle(original_reuse_key, original_image, memory.size) &&
+-            ENABLE_MSAA_RESOLVE_CONSUME && runtime != nullptr) {
+-            runtime->EraseResolveShadow(handle);
+-        }
++        recycle(original_reuse_key, original_image);
+     }
+     if (can_scaled) {
+-        const auto memory = scaled_image.GetMemoryBlock();
+-        const VkImage handle = *scaled_image;
+-        if (pool.Recycle(scaled_reuse_key, scaled_image, memory.size) &&
+-            ENABLE_MSAA_RESOLVE_CONSUME && runtime != nullptr) {
+-            runtime->EraseResolveShadow(handle);
+-        }
++        recycle(scaled_reuse_key, scaled_image);
++    }
++}
++
++void Image::KeepViews(ImageView& view) noexcept {
++    const VkImage handle = view.image_handle;
++    if (handle == VK_NULL_HANDLE) {
++        return;
++    }
++    // The transient pool never takes other images: their views are destroyed as before.
++    const bool poolable = (original_reuse_key.IsValid() && handle == *original_image) ||
++                          (scaled_reuse_key.IsValid() && handle == *scaled_image);
++    if (!poolable) {
++        return;
++    }
++    for (size_t type = 0; type < view.image_views.size(); ++type) {
++        vk::ImageView& made = view.image_views[type];
++        if (made) {
++            // Full or without host memory, it stays with view.
++            kept_views.Add(view.LazyViewKey(static_cast<Shader::TextureType>(type)), made);
++        }
++    }
++}
++
++void Image::GiveKeptViews(ImageView& view, u32 types) {
++    if (kept_views.Empty()) {
++        return;
++    }
++    for (size_t type = 0; type < view.image_views.size(); ++type) {
++        if ((types & (1U << type)) == 0) {
++            continue;
++        }
++        vk::ImageView kept =
++            kept_views.Take(view.LazyViewKey(static_cast<Shader::TextureType>(type)));
++        if (!kept) {
++            continue;
++        }
++        if (view.device->HasDebuggingToolAttached()) {
++            // It has its last owner's name.
++            kept.SetObjectNameEXT(VideoCommon::Name(view, view.gpu_addr).c_str());
++        }
++        view.image_views[type] = std::move(kept);
+     }
+ }
+ 
+@@ -6006,7 +6060,9 @@
+         if (runtime->TransientImageReuseEnabled()) {
+             scaled_reuse_key = MakeTransientImageReuseKey(runtime->device, scaled_info, view_formats);
+             if (scaled_reuse_key.IsValid()) {
+-                scaled_image = runtime->AcquireTransientImage(scaled_reuse_key);
++                RecycledImage reused = runtime->AcquireTransientImage(scaled_reuse_key);
++                scaled_image = std::move(reused.image);
++                kept_views.Absorb(std::move(reused.views));
+             }
+         }
+         if (!scaled_image) {
+@@ -6257,7 +6313,7 @@
+     const VkImageUsageFlags requested_view_usage = ImageUsageFlags(format_info, format);
+     const VkImageUsageFlags image_usage = image.UsageFlags();
+     view_vk_format = format_info.format;
+-    view_clamped_usage = requested_view_usage & image_usage;
++    view_clamped_usage = UsageWithoutStorage(requested_view_usage & image_usage);
+     view_subresource_range = MakeSubresourceRange(aspect_mask, HostRange(image, info.range));
+     view_astc_decode_mode =
+         device->IsExtAstcDecodeModeSupported() && IsLdrAstcFormat(format_info.format);
+@@ -6301,9 +6357,44 @@
+         ASSERT(false);
+         break;
+     }
++    // A render target starts with the view it is attached with, a texture with any kind a shader
++    // may ask it for. Two views of an image with the same key then share out what is there.
++    image.GiveKeptViews(*this, info.IsRenderTarget() ? 1U << rt_texture_type
++                                                     : u32{allowed_view_types_mask});
+     if (info.IsRenderTarget() && rt_texture_type != Shader::NUM_TEXTURE_TYPES) {
+-        render_target = CreateLazyView(static_cast<TextureType>(rt_texture_type));
+-    }
++        render_target = Handle(static_cast<TextureType>(rt_texture_type));
++    }
++}
++
++ImageViewKey ImageView::LazyViewKey(Shader::TextureType tex_type) const noexcept {
++    u32 layers = view_subresource_range.layerCount;
++    switch (tex_type) {
++    case Shader::TextureType::Color1D:
++    case Shader::TextureType::Color2D:
++        layers = 1;
++        break;
++    case Shader::TextureType::ColorCube:
++        layers = 6;
++        break;
++    default:
++        break;
++    }
++    return ImageViewKey{
++        .image = image_handle,
++        .type = ImageViewType(tex_type),
++        .format = view_vk_format,
++        .r = swizzle_mapping.r,
++        .g = swizzle_mapping.g,
++        .b = swizzle_mapping.b,
++        .a = swizzle_mapping.a,
++        .aspect = view_subresource_range.aspectMask,
++        .level = view_subresource_range.baseMipLevel,
++        .levels = view_subresource_range.levelCount,
++        .layer = view_subresource_range.baseArrayLayer,
++        .layers = layers,
++        .usage = view_clamped_usage,
++        .astc_unorm8 = view_astc_decode_mode,
++    };
+ }
+ 
+ VkImageView ImageView::CreateLazyView(Shader::TextureType tex_type) const noexcept {
+@@ -6311,39 +6402,8 @@
+         return VK_NULL_HANDLE;
+     }
+     const size_t idx = static_cast<size_t>(tex_type);
+-    const VkImageViewUsageCreateInfo image_view_usage{
+-        .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO,
+-        .pNext = nullptr,
+-        .usage = view_clamped_usage,
+-    };
+-    const VkImageViewASTCDecodeModeEXT astc_decode_mode{
+-        .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_ASTC_DECODE_MODE_EXT,
+-        .pNext = &image_view_usage,
+-        .decodeMode = VK_FORMAT_R8G8B8A8_UNORM,
+-    };
+-    const void* view_next = view_astc_decode_mode ? static_cast<const void*>(&astc_decode_mode)
+-                                                  : static_cast<const void*>(&image_view_usage);
+-    VkImageViewCreateInfo ci{
+-        .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+-        .pNext = view_next,
+-        .flags = 0,
+-        .image = image_handle,
+-        .viewType = ImageViewType(tex_type),
+-        .format = view_vk_format,
+-        .components = swizzle_mapping,
+-        .subresourceRange = view_subresource_range,
+-    };
+-    switch (tex_type) {
+-    case Shader::TextureType::Color1D:
+-    case Shader::TextureType::Color2D:
+-        ci.subresourceRange.layerCount = 1;
+-        break;
+-    case Shader::TextureType::ColorCube:
+-        ci.subresourceRange.layerCount = 6;
+-        break;
+-    default:
+-        break;
+-    }
++    const ImageViewCreateInfo create_info{LazyViewKey(tex_type)};
++    const VkImageViewCreateInfo& ci = create_info.view;
+     vk::ImageView handle;
+     try {
+         handle = device->GetLogical().CreateImageView(ci);
+--- a/src/video_core/renderer_vulkan/vk_texture_cache.h
++++ b/src/video_core/renderer_vulkan/vk_texture_cache.h
+@@ -28,6 +28,7 @@
+ #include "video_core/renderer_vulkan/vk_staging_buffer_pool.h"
+ #include "video_core/texture_cache/depth_image_reuse.h"
+ #include "video_core/texture_cache/image_view_base.h"
++#include "video_core/vulkan_common/image_view_reuse.h"
+ #include "video_core/vulkan_common/vulkan_memory_allocator.h"
+ #include "video_core/vulkan_common/vulkan_wrapper.h"
+ 
+@@ -52,6 +53,12 @@
+ class RenderPassCache;
+ class StagingBufferPool;
+ class Scheduler;
++
++/// A host image in the transient image pool, with the views its next life can use.
++struct RecycledImage {
++    vk::Image image;
++    KeptImageViews<vk::ImageView> views; ///< After the image, so destroyed before it
++};
+ 
+ struct ByteAddressedShadow {
+     VkImage original{};
+@@ -145,7 +152,7 @@
+                                          u64 headroom_bytes = 0);
+     bool ReclaimTransientImages() noexcept;
+     void RetireTransientImages(Image& image);
+-    vk::Image AcquireTransientImage(const VideoCommon::TransientImageReuseKey& key);
++    RecycledImage AcquireTransientImage(const VideoCommon::TransientImageReuseKey& key);
+     /// Cached per-VkFormat optimal tiling bits: bit 0 = depth compare, bit 1 = minmax filter.
+     [[nodiscard]] u8 GetFormatViewCaps(VkFormat vk_format);
+ 
+@@ -584,7 +591,7 @@
+     /// TickFrame has logged that the image pool could not be made.
+     bool image_pool_absence_logged{};
+     u64 depth_image_pool_frames{};
+-    std::optional<VideoCommon::TransientImageReusePool<vk::Image>> transient_image_pool;
++    std::optional<VideoCommon::TransientImageReusePool<RecycledImage>> transient_image_pool;
+     u64 transient_image_pool_frames{};
+     u64 transient_pool_normal_bytes{u64{192} << 20};
+     size_t transient_pool_normal_images{192};
+@@ -786,7 +793,20 @@
+     Image& operator=(Image&&) = default;
+ 
+     void RecycleDepthImage(VideoCommon::DepthImageReusePool<vk::Image>& pool);
+-    void RecycleTransientImages(VideoCommon::TransientImageReusePool<vk::Image>& pool);
++    void RecycleTransientImages(VideoCommon::TransientImageReusePool<RecycledImage>& pool);
++
++    /// Takes over the host views of view, a view of this image that goes away with it, if the
++    /// transient image pool may take the host image they show. From here on they share its fate:
++    /// into the pool with it, or destroyed with it once the GPU is done.
++    void KeepViews(ImageView& view) noexcept;
++
++    /// Moves the kept views of the given kinds (bits by Shader::TextureType) that equal the ones
++    /// view would make into it.
++    void GiveKeptViews(ImageView& view, u32 types);
++
++    [[nodiscard]] size_t NumKeptViews() const noexcept {
++        return kept_views.Size();
++    }
+ 
+     u32 HostMipLevels() const noexcept;
+ 
+@@ -1026,6 +1046,8 @@
+     vk::Image scaled_image;
+     VideoCommon::TransientImageReuseKey original_reuse_key{};
+     VideoCommon::TransientImageReuseKey scaled_reuse_key{};
++    /// Views of original_image and scaled_image without an owner. After them, so destroyed before.
++    KeptImageViews<vk::ImageView> kept_views;
+ 
+     vk::Buffer compute_unswizzle_buffer;
+     VkDeviceSize compute_unswizzle_buffer_size = 0;
+@@ -1150,6 +1172,8 @@
+     }
+ 
+ private:
++    friend class Image; ///< KeepViews and GiveKeptViews move image_views
++
+     struct StorageViews {
+         std::array<std::array<vk::ImageView, Shader::NUM_TEXTURE_TYPES>,
+                    static_cast<size_t>(Shader::ImageFormat::R32G32B32A32_UINT) + 1> formats;
+@@ -1161,6 +1185,8 @@
+ 
+     [[nodiscard]] VkImageView TypelessReadView(Shader::TextureType texture_type,
+                                                Shader::TexturePixelFormat read_format);
++
++    [[nodiscard]] ImageViewKey LazyViewKey(Shader::TextureType texture_type) const noexcept;
+ 
+     [[nodiscard]] VkImageView CreateLazyView(Shader::TextureType texture_type) const noexcept;
+ 
+--- a/src/video_core/texture_cache/texture_cache.h
++++ b/src/video_core/texture_cache/texture_cache.h
+@@ -8364,6 +8364,12 @@
+     const auto erase_views = [&](std::span<const ImageViewId> views) {
+         for (const ImageViewId image_view_id : views) {
+             if (!immediate_delete) {
++                if constexpr (requires {
++                                  slot_images[image_id].KeepViews(slot_image_views[image_view_id]);
++                              }) {
++                    // Host views the next image made from this one can use stay with it.
++                    slot_images[image_id].KeepViews(slot_image_views[image_view_id]);
++                }
+                 sentenced_image_view.Push(std::move(slot_image_views[image_view_id]));
+             }
+             slot_image_views.erase(image_view_id);
+--- /dev/null
++++ b/src/video_core/vulkan_common/image_view_reuse.h
+@@ -0,0 +1,214 @@
++// SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++#pragma once
++
++#include <algorithm>
++#include <cstddef>
++#include <exception>
++#include <utility>
++#include <vector>
++
++#include "common/common_types.h"
++#include "video_core/vulkan_common/vulkan.h"
++
++namespace Vulkan {
++
++/// The usage of a view that no shader stores through: ImageView::StorageView makes views of its own
++/// for that. A driver may set up a descriptor for each usage a view has.
++[[nodiscard]] constexpr VkImageUsageFlags UsageWithoutStorage(VkImageUsageFlags usage) noexcept {
++    const VkImageUsageFlags without = usage & ~VkImageUsageFlags{VK_IMAGE_USAGE_STORAGE_BIT};
++    return (without & VK_IMAGE_USAGE_SAMPLED_BIT) != 0 ? without : usage;
++}
++
++/// Everything a texture view is made from. Views are made from their key (ImageViewCreateInfo), so
++/// two views with equal keys are interchangeable.
++struct ImageViewKey {
++    VkImage image{};
++    VkImageViewType type{};
++    VkFormat format{};
++    VkComponentSwizzle r{};
++    VkComponentSwizzle g{};
++    VkComponentSwizzle b{};
++    VkComponentSwizzle a{};
++    VkImageAspectFlags aspect{};
++    u32 level{};
++    u32 levels{};
++    u32 layer{};
++    u32 layers{};
++    VkImageUsageFlags usage{};
++    bool astc_unorm8{}; ///< Decodes ASTC to R8G8B8A8_UNORM (VK_EXT_astc_decode_mode)
++
++    bool operator==(const ImageViewKey&) const noexcept = default;
++};
++
++/// The create info of a key. `view` points into the object.
++struct ImageViewCreateInfo {
++    explicit ImageViewCreateInfo(const ImageViewKey& key) noexcept
++        : usage{
++              .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO,
++              .pNext = nullptr,
++              .usage = key.usage,
++          },
++          astc_decode_mode{
++              .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_ASTC_DECODE_MODE_EXT,
++              .pNext = &usage,
++              .decodeMode = VK_FORMAT_R8G8B8A8_UNORM,
++          },
++          view{
++              .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
++              .pNext = key.astc_unorm8 ? static_cast<const void*>(&astc_decode_mode)
++                                       : static_cast<const void*>(&usage),
++              .flags = 0,
++              .image = key.image,
++              .viewType = key.type,
++              .format = key.format,
++              .components{
++                  .r = key.r,
++                  .g = key.g,
++                  .b = key.b,
++                  .a = key.a,
++              },
++              .subresourceRange{
++                  .aspectMask = key.aspect,
++                  .baseMipLevel = key.level,
++                  .levelCount = key.levels,
++                  .baseArrayLayer = key.layer,
++                  .layerCount = key.layers,
++              },
++          } {}
++
++    ImageViewCreateInfo(const ImageViewCreateInfo&) = delete;
++    ImageViewCreateInfo& operator=(const ImageViewCreateInfo&) = delete;
++
++    VkImageViewUsageCreateInfo usage;
++    VkImageViewASTCDecodeModeEXT astc_decode_mode;
++    VkImageViewCreateInfo view;
++};
++
++/// Views without an owner that wait with their image for its next life. View owns a view
++/// (vk::ImageView) and destroys it. Equal views may wait side by side: a render target and a
++/// texture of one image can have the same key, and each takes its own.
++///
++/// The oldest are at the front: first the idle ones, which came with the image from the pool (the
++/// GPU was done with them then, and nobody took them since), then the ones Add brought, which the
++/// GPU may still use. Nothing here throws: without host memory for the list, a view stays with its
++/// owner (Add) or is destroyed where the GPU is known to be done with it (Absorb, TakeImage).
++template <typename View>
++class KeptImageViews {
++public:
++    /// The most views Add leaves here, so also the most that come with one image. An image and its
++    /// upscaled one can bring as many each (Absorb).
++    static constexpr size_t MaxViews = 8;
++
++    KeptImageViews() = default;
++    KeptImageViews(KeptImageViews&& other) noexcept
++        : entries{std::move(other.entries)}, num_idle{std::exchange(other.num_idle, 0)} {}
++    KeptImageViews& operator=(KeptImageViews&& other) noexcept {
++        if (this != &other) {
++            Clear();
++            entries.swap(other.entries);
++            num_idle = std::exchange(other.num_idle, 0);
++        }
++        return *this;
++    }
++
++    /// Takes view over. An idle view makes room when the list is full. False, with view untouched,
++    /// when view is empty or there is no room or no host memory for it.
++    bool Add(const ImageViewKey& key, View& view) noexcept {
++        if (!view || !Reserve(MaxViews)) {
++            return false;
++        }
++        while (entries.size() >= MaxViews) {
++            if (num_idle == 0) {
++                return false;
++            }
++            entries.erase(entries.begin());
++            --num_idle;
++        }
++        entries.push_back(Entry{key, std::move(view)});
++        return true;
++    }
++
++    /// A view made from exactly this key, or an empty one.
++    [[nodiscard]] View Take(const ImageViewKey& key) noexcept {
++        const auto it = std::ranges::find(entries, key, &Entry::key);
++        if (it == entries.end()) {
++            return View{};
++        }
++        View view = std::move(it->view);
++        if (static_cast<size_t>(it - entries.begin()) < num_idle) {
++            --num_idle;
++        }
++        entries.erase(it);
++        return view;
++    }
++
++    /// Splits off the views of image. Only once the GPU is done with every view here.
++    [[nodiscard]] KeptImageViews TakeImage(VkImage image) noexcept {
++        KeptImageViews out;
++        if (std::ranges::all_of(
++                entries, [image](const Entry& entry) { return entry.key.image == image; })) {
++            out.entries.swap(entries);
++        } else if (out.Reserve(entries.size())) {
++            for (Entry& entry : entries) {
++                if (entry.key.image == image) {
++                    out.entries.push_back(Entry{entry.key, std::move(entry.view)});
++                }
++            }
++        }
++        std::erase_if(entries, [image](const Entry& entry) { return entry.key.image == image; });
++        num_idle = entries.size();
++        out.num_idle = out.entries.size();
++        return out;
++    }
++
++    /// Adds the views that came with an image from the pool. The GPU is done with them.
++    void Absorb(KeptImageViews&& other) noexcept {
++        if (entries.empty()) {
++            entries.swap(other.entries);
++            num_idle = entries.size();
++        } else if (Reserve(entries.size() + other.entries.size())) {
++            for (Entry& entry : other.entries) {
++                entries.insert(entries.begin() + static_cast<std::ptrdiff_t>(num_idle),
++                               Entry{entry.key, std::move(entry.view)});
++                ++num_idle;
++            }
++        }
++        other.Clear();
++    }
++
++    /// Destroys the views. Only once the GPU is done with them.
++    void Clear() noexcept {
++        entries.clear();
++        num_idle = 0;
++    }
++
++    [[nodiscard]] size_t Size() const noexcept {
++        return entries.size();
++    }
++
++    [[nodiscard]] bool Empty() const noexcept {
++        return entries.empty();
++    }
++
++private:
++    struct Entry {
++        ImageViewKey key;
++        View view;
++    };
++
++    [[nodiscard]] bool Reserve(size_t size) noexcept {
++        try {
++            entries.reserve(size);
++            return true;
++        } catch (const std::exception&) {
++            return false;
++        }
++    }
++
++    std::vector<Entry> entries;
++    size_t num_idle = 0;
++};
++
++} // namespace Vulkan

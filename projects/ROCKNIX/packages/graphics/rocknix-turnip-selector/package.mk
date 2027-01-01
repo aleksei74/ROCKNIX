@@ -5,7 +5,7 @@ PKG_VERSION="1"
 PKG_LICENSE="GPL-2.0-or-later"
 PKG_URL=""
 PKG_DEPENDS_TARGET="toolchain"
-PKG_LONGDESC="Per-emulator Vulkan ICD selector for stock, ROCKNIX, Elite and ARMSX2 Turnip"
+PKG_LONGDESC="Per-emulator Vulkan ICD selector for stock, ROCKNIX, Elite, ARMSX2 and Banners Turnip"
 PKG_TOOLCHAIN="manual"
 
 makeinstall_target() {

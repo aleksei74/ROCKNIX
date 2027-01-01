@@ -183,6 +183,50 @@ steam_arm64_binfmt_and_proton_prep() {
   ln -sfn /storage/.local/share/Steam/linux32 /storage/.steam/sdk32
 }
 
+# Deck-mode channel names are stale on ARM64. Keep native and custom
+# channels untouched, and only redirect the known frozen Steam Deck aliases.
+# Based on Armada #1147; ROCKNIX normally runs the maintained native channels.
+# Remove once Valve updates the ARM64 steamdeck_* channels again.
+steam_prepare_arm64_client_channel() {
+  local package_dir="$1" file_beta channel newest="" installed
+  local beta_manifest source_manifest
+  STEAM_ARM64_CLIENT_ARGS=()
+  file_beta=$(cat -- "${package_dir}/beta" 2>/dev/null) || return 0
+  case "${file_beta}" in
+    steamdeck_stable) channel=linux_arm64_stable ;;
+    steamdeck_publicbeta|steamdeck_beta) channel=linux_arm64_publicbeta ;;
+    *) return 0 ;;
+  esac
+  STEAM_ARM64_CLIENT_ARGS=(-clientbeta "${channel}")
+
+  # The updater consults the manifest named by package/beta. Mirror only
+  # the manifest of a confirmed latest native install; do not copy stale
+  # manifests or overwrite unrelated/custom channel metadata.
+  for installed in "${package_dir}"/steam_client_*_linuxarm64.installed; do
+    [ -f "${installed}" ] && [ ! -L "${installed}" ] || continue
+    if [[ -z "${newest}" || "${installed}" -nt "${newest}" ]]; then
+      newest="${installed}"
+    fi
+  done
+  [ -n "${newest}" ] || return 0
+  beta_manifest="${package_dir}/steam_client_${file_beta}_linuxarm64.manifest"
+  [ ! -L "${beta_manifest}" ] || return 0
+  case "${newest##*/}" in
+    "steam_client_${channel}_linuxarm64.installed")
+      source_manifest="${newest%.installed}.manifest"
+      if [ -f "${source_manifest}" ] && [ ! -L "${source_manifest}" ]; then
+        cp -p -- "${source_manifest}" "${beta_manifest}" || true
+      fi
+      ;;
+    "steam_client_${file_beta}_linuxarm64.installed") ;;
+    steam_client_linux_arm64_stable_linuxarm64.installed|steam_client_linux_arm64_publicbeta_linuxarm64.installed|steam_client_steamdeck_stable_linuxarm64.installed|steam_client_steamdeck_publicbeta_linuxarm64.installed|steam_client_steamdeck_beta_linuxarm64.installed)
+      # Different known channel was installed last; a stale beta manifest
+      # could fool the updater into skipping the requested channel switch.
+      rm -f -- "${beta_manifest}" || true
+      ;;
+  esac
+}
+
 steam_launch_bigpicture() {
   local game_uri=""
   local force_orientation="normal"
@@ -245,6 +289,7 @@ steam_launch_bigpicture() {
     steam_touch_calibration_begin "${force_orientation}"
     trap steam_touch_calibration_end EXIT
     while true; do
+      steam_prepare_arm64_client_channel /storage/.local/share/Steam/package
       rm -f "${steam_exit_code_file}"
       GAMESCOPE_MODE_SAVE_FILE="${gamescope_mode_file}" GAMESCOPE_FAKE_OUTPUT_MM=508x286 \
       LD_LIBRARY_PATH=/storage/.local/share/Steam/lib/aarch64-linux-gnu/ ${EMUPERF} \
@@ -255,7 +300,7 @@ steam_launch_bigpicture() {
         "$@"
         printf "%s\n" "$?" >"${exit_file}"
       ' _ "${steam_exit_code_file}" \
-      /storage/.local/share/Steam/steamrtarm64/steam -deckard -steamos3 -gamepadui -noshaders ${game_uri:+"$game_uri"}
+      /storage/.local/share/Steam/steamrtarm64/steam -deckard -steamos3 -gamepadui -noshaders "${STEAM_ARM64_CLIENT_ARGS[@]}" ${game_uri:+"$game_uri"}
       gamescope_exit_code=$?
       if [ -f "${steam_exit_code_file}" ]; then
         steam_exit_code=$(cat "${steam_exit_code_file}")

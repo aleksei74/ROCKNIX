@@ -28,13 +28,22 @@ if [ -d "$SYSTEM_ROOT/usr/share/bootloader/loader" ]; then
   cp -r $SYSTEM_ROOT/usr/share/bootloader/loader/* $BOOT_ROOT/loader
 fi
 
-if [ -d "$SYSTEM_ROOT/usr/share/bootloader/openabl" ]; then
-  mkdir -p $BOOT_ROOT/openabl
-  echo "Updating OpenABL on SD..."
-  cp $SYSTEM_ROOT/usr/share/bootloader/openabl/* $BOOT_ROOT/openabl
-fi
+# Keep the installed OpenABL on the Portal; system and DTB updates do not
+# approve an ABL version change. If the board cannot be identified, also
+# leave ABL alone instead of writing both slots to an unknown board.
+COMPATIBLE="/proc/device-tree/compatible"
+if [ ! -s "$COMPATIBLE" ] ||
+   tr '\000' '\n' < "$COMPATIBLE" | grep -Fxq 'ayn,odin3portal'; then
+  echo "Preserving installed OpenABL..."
+else
+  if [ -d "$SYSTEM_ROOT/usr/share/bootloader/openabl" ]; then
+    mkdir -p $BOOT_ROOT/openabl
+    echo "Updating OpenABL on SD..."
+    cp $SYSTEM_ROOT/usr/share/bootloader/openabl/* $BOOT_ROOT/openabl
+  fi
 
-$SYSTEM_ROOT/usr/bin/updateabl
+  $SYSTEM_ROOT/usr/bin/updateabl
+fi
 
 # mount $BOOT_ROOT ro
 sync

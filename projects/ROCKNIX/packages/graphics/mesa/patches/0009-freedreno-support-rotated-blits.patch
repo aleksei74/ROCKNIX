@@ -126,6 +126,6 @@ index e33674e662c..ffd492f87a8 100644
  
 +   caps->blit_rotation = is_a6xx(screen);
 +
-    caps->depth_clip_disable = is_a3xx(screen) || is_a4xx(screen) || is_a6xx(screen);
+    caps->depth_clip_disable = !is_a2xx(screen);
  
     caps->post_depth_coverage =

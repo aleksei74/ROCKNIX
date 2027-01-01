@@ -612,6 +612,13 @@ if [ "${EMULATOR}" = "retroarch" ] && [ "${DEVICE_HAS_DUAL_SCREEN}" = "true" ] &
   /usr/bin/vertical-check &
 fi
 
+# Native Vulkan driver selection for SA cores without their own selector.
+# This only changes the environment of the launched game, not ES/KWin.
+if [ -r /usr/share/turnip/turnip-env.sh ]; then
+  . /usr/share/turnip/turnip-env.sh
+  rocknix_turnip_apply_es "${CORE}" "${PLATFORM}" "${BASEROMNAME}"
+fi
+
 es_freeze $$
 
 # If the rom is a shell script just execute it, useful for DOSBOX and ScummVM scan scripts

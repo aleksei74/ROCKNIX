@@ -11,7 +11,7 @@ highest bank bit every A610 SoC reports. A605 keeps the shared table.
 ---
 --- a/src/freedreno/common/freedreno_devices.py
 +++ b/src/freedreno/common/freedreno_devices.py
-@@ -288,7 +288,6 @@
+@@ -297,7 +297,6 @@
  
  add_gpus([
          GPUId(605), # TODO: Test it, based only on libwrapfake dumps
@@ -19,10 +19,12 @@ highest bank bit every A610 SoC reports. A605 keeps the shared table.
      ], A6xxGPUInfo(
          CHIP.A6XX,
          [a6xx_base, a6xx_gen1_low],
-@@ -308,7 +307,72 @@
+@@ -314,6 +313,70 @@
+         ubwc_swizzle = 0x7,
+         macrotile_mode = 0,
          raw_magic_regs = a6xx_gen1_low_raw_magic_regs,
-     ))
- 
++    ))
++
 +# Adreno 610: values the stock Android 14 blob writes in its context init on
 +# SM6115. UCHE_CLIENT_PF is left to the kernel, which sets it for its fault
 +# handler.
@@ -64,11 +66,11 @@ highest bank bit every A610 SoC reports. A605 keeps the shared table.
 +        [A6XXRegs.REG_A6XX_RB_UNKNOWN_8A30,   0],
 +    ]
 +
- add_gpus([
++add_gpus([
 +        GPUId(610),
 +    ], A6xxGPUInfo(
 +        CHIP.A6XX,
-+        # The blob tiles R8 without UBWC, and 8bpp UBWC 
++        # The blob tiles R8 without UBWC, and 8bpp UBWC
 +        # garbled textures in GL.
 +        [a6xx_base, a6xx_gen1_low,
 +         GPUProps(prim_alloc_threshold = 0x3, has_8bpp_ubwc = False)],
@@ -84,11 +86,7 @@ highest bank bit every A610 SoC reports. A605 keeps the shared table.
 +        highest_bank_bit = 14,
 +        ubwc_swizzle = 0x7,
 +        macrotile_mode = 0,
-+        magic_regs = a6xx_gen1_low_magic_regs,
 +        raw_magic_regs = a610_raw_magic_regs,
-+    ))
-+
-+add_gpus([
-         GPUId(608),
-         GPUId(612),
-         GPUId(613),
+     ))
+ 
+ add_gpus([

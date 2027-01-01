@@ -106,13 +106,13 @@ index c5558acb9ff..17022973652 100644
        num_modifiers = 0;
     }
  
--   dri2_surf->back->dri_image = dri_create_image_with_modifiers(
+-   dri2_surf->back->dri_image = dri_create_image(
 -      dri2_dpy->dri_screen_render_gpu, dri2_surf->base.Width,
--      dri2_surf->base.Height, pipe_format, use_flags,
--      modifiers, num_modifiers, NULL);
-+   *out = dri_create_image_with_modifiers(dri2_dpy->dri_screen_render_gpu,
-+                                          width, height, pipe_format, use_flags,
-+                                          modifiers, num_modifiers, NULL);
+-      dri2_surf->base.Height, pipe_format, modifiers, num_modifiers,
+-      use_flags, NULL);
++   *out = dri_create_image(dri2_dpy->dri_screen_render_gpu,
++                           width, height, pipe_format, modifiers,
++                           num_modifiers, use_flags, NULL);
  
     if (surf_modifiers_count > 0) {
        u_vector_finish(&modifiers_subset);
@@ -205,9 +205,9 @@ index c5558acb9ff..17022973652 100644
  
        free(modifiers);
        dri2_surf->back->age = 0;
-@@ -1471,6 +1514,26 @@ get_back_bo(struct dri2_egl_surface *dri2_surf,
+@@ -1471,6 +1514,25 @@ get_back_bo(struct dri2_egl_surface *dri2_surf,
     if (dri2_surf->back->dri_image == NULL)
-       return -1;
+       goto fail;
  
 +   if (dri2_surf->prerotate && dri2_surf->back->rotated_copy == NULL &&
 +       dri2_dpy->fd_render_gpu == dri2_dpy->fd_display_gpu) {
@@ -224,8 +224,7 @@ index c5558acb9ff..17022973652 100644
 +      free(modifiers);
 +      if (dri2_surf->back->rotated_copy == NULL) {
 +         /* don't let a swap present this buffer unrotated */
-+         dri2_surf->back = NULL;
-+         return -1;
++         goto fail;
 +      }
 +   }
 +
@@ -300,7 +299,7 @@ index c5558acb9ff..17022973652 100644
 +      _EGLContext *ctx = _eglGetCurrentContext();
 +      struct dri2_egl_context *dri2_ctx = dri2_egl_context(ctx);
 +      struct dri_drawable *dri_drawable =
-+         dri2_dpy->vtbl->get_dri_drawable(draw);
++         dri2_surface_get_dri_drawable(draw);
 +      int rotated_width, rotated_height;
 +
 +      prerotated_size(dri2_surf, &rotated_width, &rotated_height);

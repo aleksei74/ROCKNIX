@@ -1,16 +1,16 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 PKG_NAME="banananative-sa"
-PKG_VERSION="3b3805f29b14a73b9a6439ebe146bc70f9886d0b" # r0.4.0-preview
+PKG_VERSION="9768297189ccaa2feb9c114669428547b7b5d9c4" # android 2026-12-31
 PKG_LICENSE="GPL-3.0-or-later"
 PKG_SITE="https://git.eden-emu.dev/Wick3dPhant0m/BananaNative"
 PKG_URL="${PKG_SITE}.git"
 PKG_GIT_CLONE_BRANCH="android"
-PKG_DEPENDS_TARGET="toolchain llvm:host shaderc:host Python3:host SDL3 libxcb zlib vulkan-loader curl"
+PKG_DEPENDS_TARGET="toolchain llvm:host shaderc:host spirv-tools:host Python3:host Python3 ffmpeg SDL3 libxcb zlib vulkan-loader curl"
 PKG_LONGDESC="Experimental native aarch64 Linux host for prepared Banana Native Switch 2 games"
 PKG_TOOLCHAIN="manual"
 
-# One native host per title ID. Override with a space-separated list if needed.
+# Shared host is upstream in this revision. Per-title builds remain optional.
 BANANANATIVE_GAME_IDS="${BANANANATIVE_GAME_IDS:-0400C3F00006E000 040074A01BF12000 0400486024DEC000}"
 
 banana_catalog_ids() {
@@ -55,6 +55,7 @@ make_target() {
       -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=ONLY \
       -DCMAKE_C_COMPILER="${TOOLCHAIN}/bin/clang" \
       -DCMAKE_C_COMPILER_TARGET=aarch64-rocknix-linux-gnu \
+      -DCMAKE_CXX_COMPILER="${TOOLCHAIN}/bin/aarch64-rocknix-linux-gnu-g++" \
       -DCMAKE_ASM_COMPILER="${TOOLCHAIN}/bin/clang" \
       -DCMAKE_ASM_COMPILER_TARGET=aarch64-rocknix-linux-gnu \
       -DCMAKE_AR="${TOOLCHAIN}/bin/llvm-ar" \
@@ -64,6 +65,7 @@ make_target() {
       -DCMAKE_ASM_FLAGS="${clang_flags}" \
       -DNX_SYSROOT="${SYSROOT_PREFIX}/usr" \
       -DNX_LSFG=ON \
+      -DNX_SYSTEM_FFMPEG=ON \
       "${game_args[@]}" || return 1
 
     ninja -C "${build_dir}" -j"${CONCURRENCY_MAKE_LEVEL:-4}" || return 1
@@ -115,6 +117,10 @@ makeinstall_target() {
   install -Dm755 "${PKG_BUILD}/linux/appimage/AppRun" "${INSTALL}/usr/share/banananative/AppRun"
   install -Dm644 "${PKG_BUILD}/linux/appimage/launcher.py" "${INSTALL}/usr/share/banananative/launcher.py"
   install -Dm644 "${PKG_BUILD}/linux/appimage/steam_shortcut.py" "${INSTALL}/usr/share/banananative/steam_shortcut.py"
+  local helper
+  for helper in layer_watch.py pack_run.py pack_swap.py; do
+    install -Dm644 "${PKG_BUILD}/linux/appimage/${helper}" "${INSTALL}/usr/share/banananative/${helper}" || return 1
+  done
   install -Dm644 "${PKG_BUILD}/dm/gfx/vk_android/vka_known_transitions.tsv" \
     "${INSTALL}/usr/share/banananative/known_transitions.tsv"
   install -Dm644 "${PKG_BUILD}/dm/third_party/fonts/NotoSans-Regular-subset.ttf" \

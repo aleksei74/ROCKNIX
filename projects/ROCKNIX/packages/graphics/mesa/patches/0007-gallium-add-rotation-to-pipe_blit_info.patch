@@ -23,9 +23,9 @@ index 303502ee488..78e0e4180b0 100644
  * ``pipe_caps.blit_3d``: Whether pipe_context::blit can have depth > 1.
 +* ``pipe_caps.blit_rotation``: Whether pipe_context::blit supports a non-zero
 +  ``pipe_blit_info::rotation`` for formats that can be rendered to.
- 
- 
- .. _pipe_shader_caps:
+ * ``pipe_caps.needs_split_planar_samplers``: Whether sampling a natively stored
+   planar YUV format needs one sampler view per plane. The state tracker then
+   adds the plane views and converts to RGB in the shader.
 diff --git a/src/gallium/auxiliary/util/u_surface.c b/src/gallium/auxiliary/util/u_surface.c
 index 300dc3a9c2f..6296d0f657e 100644
 --- a/src/gallium/auxiliary/util/u_surface.c
@@ -52,8 +52,8 @@ index c9929b5979f..93ddd061a7a 100644
     bool blit_3d;
 +   bool blit_rotation;
     bool glsl_bindless_handles_are_32bit;
- 
-    int accelerated;
+    bool polygon_stipple;
+    bool disable_custom_border_color_caching;
 diff --git a/src/gallium/include/pipe/p_state.h b/src/gallium/include/pipe/p_state.h
 index 3f7734bc68d..9096a4fc5c3 100644
 --- a/src/gallium/include/pipe/p_state.h

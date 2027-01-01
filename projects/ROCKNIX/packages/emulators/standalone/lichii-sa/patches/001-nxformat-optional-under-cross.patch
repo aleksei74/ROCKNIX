@@ -1,7 +1,6 @@
-diff -rupN a/CMakeModules/NxFormat.cmake b/CMakeModules/NxFormat.cmake
 --- a/CMakeModules/NxFormat.cmake
 +++ b/CMakeModules/NxFormat.cmake
-@@ -71,7 +71,11 @@ function(lichii_find_nxformat)
+@@ -112,7 +112,11 @@
          endif()
      endif()
  
@@ -11,6 +10,6 @@ diff -rupN a/CMakeModules/NxFormat.cmake b/CMakeModules/NxFormat.cmake
 +        message(STATUS "NX converter disabled: nxformat ${version} was not found")
 +        return()
 +    endif()
-     set_target_properties(nxformat::nxformat PROPERTIES IMPORTED_GLOBAL TRUE)
-     set(LICHII_NXFORMAT_RUNTIME "${NXFORMAT_RUNTIME}" CACHE INTERNAL "")
-     message(STATUS "nxformat ${nxformat_VERSION}: ${root}")
+     add_library(lichii_nxformat INTERFACE)
+     if (MINGW)
+         target_include_directories(lichii_nxformat INTERFACE "${root}/include")

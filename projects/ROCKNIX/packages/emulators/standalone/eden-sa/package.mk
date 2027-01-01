@@ -2,10 +2,10 @@
 # Copyright (C) 2024-present ROCKNIX (https://github.com/ROCKNIX)
 
 PKG_NAME="eden-sa"
-PKG_VERSION="8aeb5cdd3d727b3040d5da1f230b005f35a3c577" # 261217
-PKG_SHA256="3e67d6a42ee23dbb8fb96115853921e930be126de1a4ce551ea8689ab8368a10"
+PKG_VERSION="b0af49172778b3a99fde10f8d164c0a2b88e4b00" # 261229
+PKG_SHA256="3a6d3489284063f8e00a908294e4b93a4176d6ce2d9c05a5f7251d2b68a1c4ba"
 PKG_LICENSE="GPLv2"
-PKG_DEPENDS_TARGET="toolchain llvm:host SDL3 boost libevdev libdrm ffmpeg zlib zstd opus alsa-lib qt6 libfmt"
+PKG_DEPENDS_TARGET="toolchain llvm:host SDL3 boost libevdev libdrm ffmpeg zlib zstd opus alsa-lib qt6 libfmt openssl"
 PKG_LONGDESC="Eden is a high-performance and easy-to-use emulator, tailored for enthusiasts and developers alike."
 PKG_SITE="https://github.com/eden-emulator/mirror"
 PKG_URL="${PKG_SITE}/archive/${PKG_VERSION}.tar.gz"

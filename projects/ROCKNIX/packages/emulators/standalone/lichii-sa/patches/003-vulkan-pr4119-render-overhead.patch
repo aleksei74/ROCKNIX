@@ -1,0 +1,236 @@
+--- a/src/tests/video_core/query_copy.cpp
++++ b/src/tests/video_core/query_copy.cpp
+@@ -18,6 +18,24 @@
+         std::copy_n(source.begin() + copy.srcOffset, copy.size, expected.begin() + copy.dstOffset);
+     }
+     const auto normalized = Vulkan::NonOverlappingQueryCopies(copies);
++    // The way without a map gives the same, or nothing.
++    std::vector<std::pair<VkDeviceSize, VkDeviceSize>> scratch;
++    std::vector<VkBufferCopy> disjoint{{1, 2, 3}};
++    const bool taken = Vulkan::AppendDisjointQueryCopies(copies, disjoint, scratch);
++    REQUIRE(disjoint.size() == 1 + (taken ? normalized.size() : 0));
++    const auto same = [](const VkBufferCopy& a, const VkBufferCopy& b) {
++        return a.srcOffset == b.srcOffset && a.dstOffset == b.dstOffset && a.size == b.size;
++    };
++    REQUIRE(
++        (!taken || std::equal(normalized.begin(), normalized.end(), disjoint.begin() + 1, same)));
++    std::array<int, 128> writers{};
++    bool overlaps = false;
++    for (const auto& copy : copies) {
++        for (size_t i = copy.dstOffset; i < copy.dstOffset + copy.size; ++i) {
++            overlaps |= ++writers[i] > 1;
++        }
++    }
++    REQUIRE(taken == !overlaps);
+     std::array<bool, 128> written{};
+     for (const auto& copy : normalized) {
+         REQUIRE(copy.size > 0);
+@@ -52,5 +70,13 @@
+             copies.push_back({4 * (random() % 120), 4 * (random() % 29), size});
+         }
+         CheckCopies(copies);
++        // Without overlaps, in any order.
++        copies.clear();
++        for (VkDeviceSize at = 0; at < 112; at += 4 * (1 + random() % 3)) {
++            copies.push_back({4 * (random() % 120), at, 4});
++        }
++        CheckCopies(copies);
++        std::shuffle(copies.begin(), copies.end(), random);
++        CheckCopies(copies);
+     }
+ }
+--- a/src/video_core/query_cache/query_base.h
++++ b/src/video_core/query_cache/query_base.h
+@@ -1,6 +1,7 @@
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ 
+ #pragma once
++
+ 
+ #include "common/common_funcs.h"
+ #include "common/common_types.h"
+@@ -20,11 +21,26 @@
+ };
+ DECLARE_ENUM_FLAG_OPERATORS(QueryFlagBits)
+ 
++/// What writes a report to guest memory once its value is known.
++struct QueryReport {
++    u64 timestamp;
++    GPUVAddr addr;
++    u32 stream_id;
++    u32 query_id;
++    u32 asid;
++    u8 counter_type;
++    bool mirrored : 1;
++    bool wide : 1;
++    bool noted : 1;
++    bool timestamp_captured : 1;
++};
++
+ class QueryBase {
+ public:
+     DAddr guest_address{};
+     QueryFlagBits flags{};
+     u64 value{};
++    QueryReport report{}; ///< Set before its operation is queued
+ 
+ protected:
+     // Default constructor
+--- a/src/video_core/query_cache/query_cache.h
++++ b/src/video_core/query_cache/query_cache.h
+@@ -351,26 +351,13 @@
+     }
+     const bool report_noted =
+         posted ? posted->noted : impl->rasterizer.NoteReportPending(cpu_addr, report_size);
+-    // What the operation needs, small enough for MSVC's std::function to hold without allocating:
+-    // a report per draw (Ocarina of Time's occlusion counts) allocated one each. Host pointers are
+-    // looked up when it runs.
+-    struct ReportOp {
+-        QueryBase* query;
+-        u64 timestamp;
+-        GPUVAddr addr;
+-        QueryLocation location;
+-        u32 asid;
+-        u8 counter_type;
+-        bool mirrored;
+-        bool wide;
+-        bool noted;
+-        bool timestamp_captured;
+-    };
+-    const ReportOp report_op{
+-        .query = query,
++    // What the operation needs: a report per draw (Ocarina of Time's occlusion counts) allocated
++    // one each. Host pointers are looked up when it runs.
++    const QueryReport report{
+         .timestamp = report_timestamp,
+         .addr = addr,
+-        .location = query_location,
++        .stream_id = static_cast<u32>(streamer_id),
++        .query_id = static_cast<u32>(new_query_id),
+         .asid = static_cast<u32>(gpu_memory->GetID()),
+         .counter_type = static_cast<u8>(counter_type),
+         .mirrored = mirrored,
+@@ -378,15 +365,16 @@
+         .noted = report_noted,
+         .timestamp_captured = sync_timestamp,
+     };
+-    const auto operation_body = [this, op = report_op] {
+-        const DAddr op_cpu_addr = op.query->guest_address;
++    const auto land = [this](QueryBase* const query_base, const QueryReport op) {
++        const DAddr op_cpu_addr = query_base->guest_address;
+         const GPUVAddr op_addr = op.addr;
+         const size_t asid = op.asid;
+         const QueryType op_counter_type = static_cast<QueryType>(op.counter_type);
+         const bool op_mirrored = op.mirrored;
+         const u64 op_report_size = op.wide ? 16 : 4;
+-        const QueryLocation op_location = op.location;
+-        QueryBase* const query_base = op.query;
++        QueryLocation op_location{};
++        op_location.stream_id.Assign(op.stream_id);
++        op_location.query_id.Assign(op.query_id);
+         auto* const op_streamer = impl->streamers[op_location.stream_id.Value()];
+         SCOPE_EXIT {
+             if (op.noted) {
+@@ -462,8 +450,10 @@
+         }
+         impl->pending_unregister.push_back(op_location);
+     };
+-    static_assert(sizeof(operation_body) <= 48,
+-                  "the report operation must fit MSVC's std::function storage");
++    // Two pointers, which every std::function holds without allocating.
++    query->report = report;
++    const auto operation_body = [land, query] { land(query, query->report); };
++    static_assert(sizeof(operation_body) <= 2 * sizeof(void*));
+     std::function<void()> operation(operation_body);
+     if (is_fence) {
+         VideoCore::g_signaling_query_report_fence = true;
+--- a/src/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
++++ b/src/video_core/renderer_vulkan/vk_graphics_pipeline.cpp
+@@ -8,6 +8,7 @@
+ #include <chrono>
+ #include <cstdlib>
+ #include <cstring>
++#include <functional>
+ #include <iostream>
+ #include <span>
+ #include <vector>
+@@ -2154,7 +2155,13 @@
+         const VideoCommon::SamplerId* samplers_it{samplers.data()};
+         const VideoCommon::ImageViewInOut* views_it{views.data()};
+         const DescriptorUpdateEntry* entries{half.entries.data()};
+-        SeparateArrayRefs render_separate_refs{.arrays = {}, .draw = NextSeparateDraw()};
++        // Only separate sets and the arrays that go there read the count. It is a locked add right
++        // after the draw's uniforms went to write-combined memory, so it waits until they left
++        // the CPU.
++        const bool counts_draw =
++            separate_set_layout || std::ranges::any_of(stage_separates, std::identity{});
++        SeparateArrayRefs render_separate_refs{.arrays = {},
++                                               .draw = counts_draw ? NextSeparateDraw() : 0};
+         boost::container::small_vector<DescriptorUpdateEntry, 32> captured_entries;
+         std::array<std::pair<u16, u16>, NUM_STAGES> captured_ranges{};
+         for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
+--- a/src/video_core/renderer_vulkan/vk_query_cache.cpp
++++ b/src/video_core/renderer_vulkan/vk_query_cache.cpp
+@@ -1514,6 +1514,7 @@
+     std::vector<std::pair<VkBuffer, VkDeviceSize>> buffers_to_upload_to;
+     std::vector<size_t> redirect_cache;
+     std::vector<std::vector<VkBufferCopy>> copies_setup;
++    std::vector<std::pair<VkDeviceSize, VkDeviceSize>> copy_ranges; ///< Scratch, sorts copies
+     /// A value copy by compute was recorded since the last pre-barrier of a sync (Barriers).
+     bool value_copies_recorded{};
+ 
+@@ -2018,7 +2019,7 @@
+         const u32 first = static_cast<u32>(flat_copies.size());
+         if (group_copies.size() <= 1) {
+             flat_copies.push_back(group_copies[0]);
+-        } else {
++        } else if (!AppendDisjointQueryCopies(group_copies, flat_copies, impl->copy_ranges)) {
+             const auto copies = NonOverlappingQueryCopies(group_copies);
+             flat_copies.insert(flat_copies.end(), copies.begin(), copies.end());
+         }
+--- a/src/video_core/renderer_vulkan/vk_query_copy.h
++++ b/src/video_core/renderer_vulkan/vk_query_copy.h
+@@ -7,6 +7,7 @@
+ #include <iterator>
+ #include <map>
+ #include <span>
++#include <utility>
+ #include <vector>
+ #include <vulkan/vulkan_core.h>
+ 
+@@ -52,4 +53,35 @@
+     return result;
+ }
+ 
++/// Appends what NonOverlappingQueryCopies gives for copies that don't overlap (all of them, the
++/// last first) without its map. False with nothing appended when they do, or one is empty.
++/// `scratch` is only there to keep its memory.
++template <typename Copies>
++bool AppendDisjointQueryCopies(std::span<const VkBufferCopy> copies, Copies& out,
++                               std::vector<std::pair<VkDeviceSize, VkDeviceSize>>& scratch) {
++    bool ascending = true;
++    VkDeviceSize reached = 0;
++    for (const VkBufferCopy& copy : copies) {
++        if (copy.size == 0) {
++            return false;
++        }
++        ascending = ascending && copy.dstOffset >= reached;
++        reached = copy.dstOffset + copy.size;
++    }
++    if (!ascending) {
++        scratch.clear();
++        for (const VkBufferCopy& copy : copies) {
++            scratch.emplace_back(copy.dstOffset, copy.dstOffset + copy.size);
++        }
++        std::ranges::sort(scratch);
++        for (size_t i = 1; i < scratch.size(); ++i) {
++            if (scratch[i].first < scratch[i - 1].second) {
++                return false;
++            }
++        }
++    }
++    out.insert(out.end(), copies.rbegin(), copies.rend());
++    return true;
++}
++
+ } // namespace Vulkan

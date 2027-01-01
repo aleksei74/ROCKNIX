@@ -1,0 +1,39 @@
+diff --git a/linux/host/CMakeLists.txt b/linux/host/CMakeLists.txt
+--- a/linux/host/CMakeLists.txt
++++ b/linux/host/CMakeLists.txt
+@@ -80,7 +80,13 @@
+ # H.264: FFmpeg's libavcodec, built with that decoder and AAC's (linux/build-ffmpeg.sh), when NX_FFMPEG names its include/ and lib/. Without it the Android file is built
+ # against linux/shim's AMediaCodec, which has no decoder: no pictures, and a game that waits for one of its movies' pictures stops there (Mario Kart 8 Deluxe's menus)
+ set(NX_FFMPEG "" CACHE PATH "include/libavcodec and lib/libavcodec.a, lib/libavutil.a of FFmpeg for the target (linux/build-ffmpeg.sh)")
+-if(NX_FFMPEG AND EXISTS "${NX_FFMPEG}/lib/libavcodec.a")
++option(NX_SYSTEM_FFMPEG "Use target sysroot FFmpeg shared libraries" OFF)
++if(NX_SYSTEM_FFMPEG)
++  find_path(NX_FFMPEG_INCLUDE libavcodec/avcodec.h REQUIRED)
++  find_library(NX_AVCODEC_LIBRARY avcodec REQUIRED)
++  find_library(NX_AVUTIL_LIBRARY avutil REQUIRED)
++endif()
++if(NX_SYSTEM_FFMPEG OR (NX_FFMPEG AND EXISTS "${NX_FFMPEG}/lib/libavcodec.a"))
+   set(MOVIE_AVC_C ${HOST}/plat/movie_avc_ffmpeg.c)
+ else()
+   set(MOVIE_AVC_C ${HOST}/plat/movie_avc_android.c)
+@@ -96,7 +102,7 @@
+ endif()
+ file(GLOB HOST_ANDROID_C CONFIGURE_DEPENDS ${HOST}/android/*.c)
+ list(REMOVE_ITEM HOST_ANDROID_C ${HOST}/android/jni_android.c)   # no Java launcher
+-if(NX_FFMPEG AND EXISTS "${NX_FFMPEG}/lib/libavcodec.a")   # AAC: libavcodec too
++if(NX_SYSTEM_FFMPEG OR (NX_FFMPEG AND EXISTS "${NX_FFMPEG}/lib/libavcodec.a"))   # AAC: libavcodec too
+   list(REMOVE_ITEM HOST_ANDROID_C ${HOST}/android/aac_android.c)
+   list(APPEND HOST_ANDROID_C ${HOST}/plat/aac_ffmpeg.c)
+ endif()
+@@ -166,7 +172,10 @@
+ set_source_files_properties(${VKA_C} PROPERTIES COMPILE_OPTIONS -O2)
+ # -rdynamic: the host looks some of its own symbols up by name (dlsym); the tables it collects are read through __start_ / __stop_
+ target_link_options(nxhost PRIVATE -rdynamic -Wl,--allow-shlib-undefined)
+-if(NX_FFMPEG AND EXISTS "${NX_FFMPEG}/lib/libavcodec.a")
++if(NX_SYSTEM_FFMPEG)
++  target_include_directories(nxhost PRIVATE ${NX_FFMPEG_INCLUDE})
++  target_link_libraries(nxhost PRIVATE ${NX_AVCODEC_LIBRARY} ${NX_AVUTIL_LIBRARY})
++elseif(NX_FFMPEG AND EXISTS "${NX_FFMPEG}/lib/libavcodec.a")
+   target_include_directories(nxhost PRIVATE ${NX_FFMPEG}/include)
+   target_link_libraries(nxhost PRIVATE ${NX_FFMPEG}/lib/libavcodec.a ${NX_FFMPEG}/lib/libavutil.a)
+   # -rdynamic below would export FFmpeg's symbols too, and another libavcodec loaded into the process could bind to them

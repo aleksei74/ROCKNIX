@@ -1,8 +1,7 @@
 diff --git a/linux/tools/linux-pack.sh b/linux/tools/linux-pack.sh
-index 886d964c..7033436b 100755
 --- a/linux/tools/linux-pack.sh
 +++ b/linux/tools/linux-pack.sh
-@@ -60,6 +60,9 @@ setup() {
+@@ -60,6 +60,9 @@
        "$ENV/venv/bin/python" "$ENV/get-pip.py" -q --no-index --find-links "$ENV/pip" "pip==$PIP_VERSION" || { rm -rf "$ENV/venv"; exit 1; }; }
    fi
    "$ENV/venv/bin/python" -m pip -q install --only-binary :all: $PACKAGES

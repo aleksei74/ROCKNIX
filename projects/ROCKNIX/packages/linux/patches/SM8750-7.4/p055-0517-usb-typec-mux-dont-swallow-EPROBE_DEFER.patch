@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:03 2001
+From: Anze <aanzdev@gmail.com>
+Date: Mon, 27 Jul 2026 18:00:00 +0200
+Subject: [PATCH] usb: typec: mux: initialize the mux duplicate-filter array
+
+The mux match callback scans every slot in the output array to skip
+duplicates. fwnode_connection_find_matches() populates that array
+incrementally without clearing it first, so a valid device can be
+discarded by a comparison against an uninitialized stack value.
+
+Zero-initialize the array before passing it to the lookup helper, as
+fwnode_typec_switch_get() already does.
+
+Signed-off-by: Anze <aanzdev@gmail.com>
+---
+ drivers/usb/typec/mux.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/drivers/usb/typec/mux.c b/drivers/usb/typec/mux.c
+index 57149f537692..4e7b1a4aac72 100644
+--- a/drivers/usb/typec/mux.c
++++ b/drivers/usb/typec/mux.c
+@@ -319,7 +319,7 @@ static void *typec_mux_match(const struct fwnode_handle *fwnode,
+  */
+ struct typec_mux *fwnode_typec_mux_get(struct fwnode_handle *fwnode)
+ {
+-	struct typec_mux_dev *mux_devs[TYPEC_MUX_MAX_DEVS];
++	struct typec_mux_dev *mux_devs[TYPEC_MUX_MAX_DEVS] = {};
+ 	struct typec_mux *mux;
+ 	int count;
+ 	int err;

@@ -1,24 +1,32 @@
 --- a/pcsx2/GS/Renderers/HW/GSTextureReplacements.h
 +++ b/pcsx2/GS/Renderers/HW/GSTextureReplacements.h
-@@ -45,6 +45,7 @@ namespace GSTextureReplacements
+@@ -44,6 +44,7 @@
  	u32 CalcMipmapLevelsForReplacement(u32 width, u32 height);
  
  	bool HasAnyReplacementTextures();
 +	bool HasLegacyTextureReplacements();
  	bool HasReplacementTextureWithOtherPalette(const GSTextureCache::HashCacheKey& hash);
- 	GSTexture* LookupReplacementTexture(const GSTextureCache::HashCacheKey& hash, bool mipmap, bool* pending, std::pair<u8, u8>* alpha_minmax);
- 	GSTexture* CreateReplacementTexture(const ReplacementTexture& rtex);
+ 
+ 	/// Lets `hash` use the pack's file for `other`, the same texture over other levels, unless it has its own.
 --- a/pcsx2/GS/Renderers/HW/GSTextureReplacements.cpp
 +++ b/pcsx2/GS/Renderers/HW/GSTextureReplacements.cpp
-@@ -127,6 +127,7 @@ namespace GSTextureReplacements
+@@ -28,6 +28,7 @@
+ #include <atomic>
+ #include <cinttypes>
+ #include <condition_variable>
++#include <cstdio>
+ #include <cstring>
+ #include <deque>
+ #include <functional>
+@@ -196,6 +197,7 @@
  	static std::mutex s_dumped_textures_mutex;
  
  	/// Lookup map of texture names to replacements, if they exist.
 +	static bool s_has_legacy_replacements;
  	static std::unordered_map<TextureName, std::string> s_replacement_texture_filenames;
  
- 	/// Lookup map of texture names without CLUT hash, to know when we need to disable paltex.
-@@ -381,6 +382,7 @@ void GSTextureReplacements::ReloadReplacementMap()
+ 	/// Names that use the file of another name, and the level they start at in it, see ShareReplacementTexture().
+@@ -659,6 +661,7 @@
  	// clear out the caches
  	{
  		s_replacement_texture_filenames.clear();
@@ -26,7 +34,7 @@
  		s_replacement_textures_without_clut_hash.clear();
  
  		std::unique_lock<std::mutex> lock(s_replacement_texture_cache_mutex);
-@@ -429,6 +431,21 @@ void GSTextureReplacements::ReloadReplacementMap()
+@@ -716,6 +719,21 @@
  		if (!name.has_value())
  			continue;
  
@@ -48,21 +56,29 @@
  		DbgCon.WriteLn("Found %ux%u replacement '%.*s'", name->Width(), name->Height(), static_cast<int>(filename.size()), filename.data());
  		s_replacement_texture_filenames.emplace(name.value(), std::move(fd.FileName));
  
-@@ -496,6 +513,11 @@ bool GSTextureReplacements::HasAnyReplacementTextures()
+@@ -850,6 +868,11 @@
+ bool GSTextureReplacements::HasAnyReplacementTextures()
+ {
  	return !s_replacement_texture_filenames.empty();
- }
- 
++}
++
 +bool GSTextureReplacements::HasLegacyTextureReplacements()
 +{
 +	return s_has_legacy_replacements;
-+}
-+
+ }
+ 
  bool GSTextureReplacements::HasReplacementTextureWithOtherPalette(const GSTextureCache::HashCacheKey& hash)
+@@ -1117,6 +1140,7 @@
+ void GSTextureReplacements::ClearReplacementTextures()
  {
- 	const TextureName name(CreateTextureName(hash.WithRemovedCLUTHash(), 0));
+ 	s_replacement_texture_filenames.clear();
++	s_has_legacy_replacements = false;
+ 	s_replacement_textures_without_clut_hash.clear();
+ 
+ 	std::unique_lock<std::mutex> lock(s_replacement_texture_cache_mutex);
 --- a/pcsx2/GS/Renderers/HW/GSTextureCache.cpp
 +++ b/pcsx2/GS/Renderers/HW/GSTextureCache.cpp
-@@ -8880,6 +8880,12 @@ void GSTextureCache::SourceRegion::AdjustTEX0(GIFRegTEX0* TEX0) const
+@@ -10812,6 +10812,12 @@
  
  GSTextureCache::SourceRegion GSTextureCache::SourceRegion::Create(GIFRegTEX0 TEX0, GIFRegCLAMP CLAMP)
  {

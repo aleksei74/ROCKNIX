@@ -25,12 +25,7 @@ if [ ! -d "${CONFIG_FOLDER}" ]; then
     mkdir -p "${CONFIG_FOLDER}"
 fi
 
-# Copy prerequisite files if they aren't there yet.
-if [ ! -d "${CONFIG_FOLDER}/data" -o ! -d "${CONFIG_FOLDER}/lang" -o ! -d "${CONFIG_FOLDER}/shaders-builtin" ]; then
-    cp -r "/usr/config/vita3k/data" "${CONFIG_FOLDER}/"
-    cp -r "/usr/config/vita3k/lang" "${CONFIG_FOLDER}/"
-    cp -r "/usr/config/vita3k/shaders-builtin" "${CONFIG_FOLDER}/"
-fi
+# Static assets are loaded from /usr/config/vita3k by the new frontend.
 
 # Apply default config if it isn't there yet.
 if [ ! -f "${CONFIG_FILE}" ]; then

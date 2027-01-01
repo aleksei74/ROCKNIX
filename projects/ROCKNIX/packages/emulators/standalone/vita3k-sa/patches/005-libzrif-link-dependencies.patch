@@ -1,0 +1,8 @@
+--- a/external/psvpfstools/libzrif/CMakeLists.txt
++++ b/external/psvpfstools/libzrif/CMakeLists.txt
+@@ -10,4 +10,5 @@
+                               src/licdec.cpp)
+ 
+ target_include_directories(${PROJECT} PUBLIC ${ZLIB_INCLUDE_DIR} ${LIBB64_INCLUDE_DIR} include)
++target_link_libraries(${PROJECT} PRIVATE libb64 zlib)
+ 

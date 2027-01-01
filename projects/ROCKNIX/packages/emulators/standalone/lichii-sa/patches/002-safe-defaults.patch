@@ -1,7 +1,6 @@
-diff -rupN a/src/common/settings.h b/src/common/settings.h
 --- a/src/common/settings.h
 +++ b/src/common/settings.h
-@@ -214,7 +214,7 @@ struct Values {
+@@ -221,7 +221,7 @@
                                                               Specialization::Default,
                                                               true};
      SwitchableSetting<bool> use_speed_limit{
@@ -10,17 +9,13 @@ diff -rupN a/src/common/settings.h b/src/common/settings.h
  
      SwitchableSetting<u16, true> speed_limit{linkage,
                                               100,
-@@ -255,17 +255,9 @@ struct Values {
- 
-     // Cpu
+@@ -264,13 +264,7 @@
      SwitchableSetting<CpuBackend, true> cpu_backend{linkage,
--#ifdef HAS_NCE
--                                                    CpuBackend::Nce,
--#else
                                                      CpuBackend::Dynarmic,
--#endif
                                                      CpuBackend::Dynarmic,
--#ifdef HAS_NCE
+-#ifdef HAS_HYPERVISOR
+-                                                    CpuBackend::Hypervisor,
+-#elif defined(HAS_NCE)
                                                      CpuBackend::Nce,
 -#else
 -                                                    CpuBackend::Dynarmic,

@@ -2,7 +2,7 @@
 # Copyright (C) 2026 ROCKNIX
 
 PKG_NAME="sm2-emu-sa"
-PKG_VERSION="64950ba0abb39a94155356b342f4d1ef34007ac0"
+PKG_VERSION="90228b4d80a2bd8a409a883b066e6fff2e8b4d3a" # v0.9.66
 PKG_LICENSE="GPL-3.0-or-later"
 PKG_SITE="https://github.com/Keisho-Emu/Keisho"
 PKG_URL="${PKG_SITE}.git"

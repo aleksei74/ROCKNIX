@@ -1,0 +1,11 @@
+--- a/cpmfile.json
++++ b/cpmfile.json
+@@ -166,7 +166,7 @@
+     },
+     "openssl": {
+         "hash": "c59f19c3cc2a24d533a467609acc209d2778746e0662da0a61bedf012ea3e485c186b5d6c04dc617a63498d4455733933a416f83018e1da4b5565fd628a65c7a",
+-        "min_version": "4.0.0",
++        "min_version": "3.0.0",
+         "package": "OpenSSL",
+         "patches": [
+             "0001-add-bundled-cert.patch"

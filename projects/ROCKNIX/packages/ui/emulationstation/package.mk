@@ -117,6 +117,12 @@ EOF
       ;;
   esac
 
+  # The tested Banners prebuilt is specifically the A8xx Linux artifact.
+  # Other devices keep their original choices and never advertise it.
+  if [ "${DEVICE}" != "SM8750" ]; then
+    xmlstarlet ed --inplace -d '//feature[@name="turnip driver"]/choice[@value="banners"]' ${INSTALL}/usr/config/emulationstation/es_features.cfg
+  fi
+
   case "${DEVICE}" in
     SM8250|SM8550)
       xmlstarlet ed --inplace -d '//emulator[@name="hakux"]//feature[@name="turnip driver"]' ${INSTALL}/usr/config/emulationstation/es_features.cfg

@@ -9,7 +9,8 @@
 # executing code. Building here also pins -march/-mtune to the actual SoC.
 
 PKG_NAME="lichii-sa"
-PKG_VERSION="093e264c8a7959dbeffe60248750aeec30c92235"
+PKG_VERSION="a573d12a30a4e3f0cd5746f30ffe47c7fd1811ac" # build-861
+PKG_SHA256="d475164d76bdf2530511c9d7bcd07788c4c41a7d0489635b6243f8fe3a6cc9dc"
 PKG_LICENSE="GPL-3.0-or-later"
 PKG_LONGDESC="Lichii is an experimental Nintendo Switch and Switch 2 emulator derived from Eden and yuzu."
 PKG_SITE="https://github.com/zortos293/Lichii"
@@ -18,7 +19,9 @@ PKG_TOOLCHAIN="manual"
 
 # Qt6 + Vulkan + ffmpeg are already part of every ROCKNIX image that ships a
 # standalone Switch emulator, so reuse the same dependency set as eden-sa.
-PKG_DEPENDS_TARGET="toolchain llvm:host SDL3 boost libevdev libdrm ffmpeg zlib zstd opus alsa-lib qt6 libfmt"
+PKG_DEPENDS_TARGET="toolchain llvm:host SDL3 boost libevdev libdrm ffmpeg zlib zstd opus alsa-lib qt6 libfmt libusb"
+# Use a checksum-pinned, mirrorable data archive instead of a configure-time download.
+PKG_DEPENDS_UNPACK="nx-tzdb"
 
 if [ ! "${OPENGL}" = "no" ]; then
   PKG_DEPENDS_TARGET+=" ${OPENGL} glu libglvnd"
@@ -126,18 +129,20 @@ make_target() {
     -DCMAKE_RANLIB="${LICHII_LLVM_BIN}/llvm-ranlib"
     -DCMAKE_NM="${LICHII_LLVM_BIN}/llvm-nm"
 
-    -DYUZU_BUILD_PRESET=custom
+    -DLICHII_TZDB_PATH="$(get_build_dir nx-tzdb)"
+    -DLICHII_BUILD_PRESET=custom
     -DENABLE_QT_TRANSLATION=ON
     -DUSE_DISCORD_PRESENCE=OFF
-    -DYUZU_USE_BUNDLED_SIRIT=ON
-    -DYUZU_USE_BUNDLED_QT=OFF
-    -DYUZU_USE_BUNDLED_SDL3=OFF
-    -DYUZU_TESTS=OFF
-    -DYUZU_USE_QT_MULTIMEDIA=OFF
-    -DYUZU_USE_QT_WEB_ENGINE=OFF
-    -DYUZU_ROOM=OFF
-    -DYUZU_CMD=OFF
-    -DYUZU_CRASH_DUMPS=OFF
+    -DLICHII_USE_BUNDLED_SIRIT=ON
+    -DLICHII_USE_BUNDLED_QT=OFF
+    -DLICHII_USE_BUNDLED_SDL3=OFF
+    -DLICHII_USE_BUNDLED_FFMPEG=OFF
+    -DLICHII_TESTS=OFF
+    -DLICHII_USE_QT_MULTIMEDIA=OFF
+    -DLICHII_USE_QT_WEB_ENGINE=OFF
+    -DLICHII_ROOM=OFF
+    -DLICHII_CMD=OFF
+    -DLICHII_CRASH_DUMPS=OFF
     -DENABLE_UPDATE_CHECKER=OFF
     -DENABLE_WEB_SERVICE=OFF
     -DENABLE_LTO=OFF

@@ -1,32 +1,24 @@
 --- a/vita3k/app/src/app_init.cpp
 +++ b/vita3k/app/src/app_init.cpp
-@@ -158,8 +158,7 @@
-     root_paths.set_cache_path(storage_path / "cache" / "");
-     root_paths.set_patch_path(storage_path / "patch" / "");
- #else
--    auto sdl_base_path = SDL_GetBasePath();
--    auto base_path = fs_utils::utf8_to_path(sdl_base_path);
-+    auto base_path = fs_utils::utf8_to_path("/storage/.config/vita3k");
+@@ -249,7 +249,20 @@
+ // Returns true if in portable mode, false otherwise
+ bool init_paths(Root &root_paths) {
+     bool portable = false;
+-#ifdef __ANDROID__
++#if defined(VITA3K_ROCKNIX)
++    root_paths.set_static_assets_path("/usr/config/vita3k");
++    root_paths.set_vita_fs_path("/storage/roms/psvita/vita3k");
++    root_paths.set_config_path("/storage/.config/vita3k");
++    const auto *data_home = getenv("XDG_DATA_HOME");
++    const auto *cache_home = getenv("XDG_CACHE_HOME");
++    const fs::path shared = fs::path(data_home ? data_home : "/storage/.local/share") / app_name;
++    const fs::path cache = fs::path(cache_home ? cache_home : "/storage/.cache") / app_name;
++    root_paths.set_shared_path(shared);
++    root_paths.set_cache_path(cache);
++    root_paths.set_log_path(cache);
++    root_paths.set_patch_path(shared / "patch");
++    root_paths.set_cheat_path(shared / "cheats");
++#elif defined(__ANDROID__)
+     fs::path internal_storage_path = fs::path(SDL_GetAndroidExternalStoragePath());
+     fs::path vita_storage_path = internal_storage_path / "vita/";
  
-     root_paths.set_base_path(base_path);
-     root_paths.set_static_assets_path(base_path);
-@@ -184,9 +183,7 @@
-     } else {
-         // SDL_GetPrefPath is deferred as it creates the directory.
-         // When using a portable directory, it is not needed.
--        auto sdl_pref_path = SDL_GetPrefPath(org_name, app_name);
--        auto pref_path = fs_utils::utf8_to_path(sdl_pref_path);
--        SDL_free(sdl_pref_path);
-+        auto pref_path = fs_utils::utf8_to_path("/storage/roms/psvita/vita3k");
- 
- #if defined(__APPLE__)
-         // Store other data in the user-wide path. Otherwise we may end up dumping
-@@ -272,6 +269,8 @@
- 
-         // patch path should be in shared path
-         root_paths.set_patch_path(root_paths.get_shared_path() / "patch" / "");
-+
-+        root_paths.set_config_path(fs_utils::utf8_to_path("/storage/.config/vita3k"));
- #endif
-     }
- #endif

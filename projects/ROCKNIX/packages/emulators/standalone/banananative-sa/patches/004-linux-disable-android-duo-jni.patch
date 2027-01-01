@@ -1,0 +1,24 @@
+diff --git a/linux/host/CMakeLists.txt b/linux/host/CMakeLists.txt
+--- a/linux/host/CMakeLists.txt
++++ b/linux/host/CMakeLists.txt
+@@ -101,7 +101,7 @@
+   set(NX_COOP_VENDOR 1)
+ endif()
+ file(GLOB HOST_ANDROID_C CONFIGURE_DEPENDS ${HOST}/android/*.c)
+-list(REMOVE_ITEM HOST_ANDROID_C ${HOST}/android/jni_android.c)   # no Java launcher
++list(REMOVE_ITEM HOST_ANDROID_C ${HOST}/android/jni_android.c ${HOST}/android/duo.c)   # no Java launcher or Android companion runtime
+ if(NX_SYSTEM_FFMPEG OR (NX_FFMPEG AND EXISTS "${NX_FFMPEG}/lib/libavcodec.a"))   # AAC: libavcodec too
+   list(REMOVE_ITEM HOST_ANDROID_C ${HOST}/android/aac_android.c)
+   list(APPEND HOST_ANDROID_C ${HOST}/plat/aac_ffmpeg.c)
+diff --git a/dm/host/android/mkw_wide.c b/dm/host/android/mkw_wide.c
+--- a/dm/host/android/mkw_wide.c
++++ b/dm/host/android/mkw_wide.c
+@@ -146,7 +146,7 @@
+     switch (param >> 5) {
+     case 0: cam(r, param & 31); break;
+     case 1:
+-#ifdef __ANDROID__
++#if defined(__ANDROID__) && !defined(NX_LINUX)
+         // Existing nn::ui2d draw site. Confirm matrix and size describe one pane.
+         if (r[23] >= 0x10070 && !(r[23] & 7) && r[22] == r[23] - 0x20 &&
+             !strcmp(dm_main_build(), MKW_MAIN_190)) {

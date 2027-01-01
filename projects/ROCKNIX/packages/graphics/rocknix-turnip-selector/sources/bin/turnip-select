@@ -6,20 +6,20 @@ CONFIG_DIR="${TURNIP_SELECTION_DIR:-/storage/.config/turnip-drivers}"
 DRIVER_DIR="${TURNIP_DRIVER_ROOT:-/usr/share/turnip}"
 
 usage() {
-  echo "Usage: turnip-select list | status | get <emu> | set <emu> <stock|rocknix|elite|armsx2> | reset <emu> | run <driver> -- <command...>"
-  echo "Emulators: rpcs3 armsx3 armsx2 xenia eden steam banananative peanuts-native hakux sm2-emu lichii hokkaido"
+  echo "Usage: turnip-select list | status | get <emu> | set <emu> <stock|rocknix|elite|armsx2|banners> | reset <emu> | run <driver> -- <command...>"
+  echo "Emulators: rpcs3 armsx3 armsx2 xenia eden steam banananative peanuts-native hakux sm2-emu lichii hokkaido ares aethersx2 azahar cemu dolphin duckstation flycast gopher64 ppsspp vita3k vita3kplus xemu"
 }
 
 valid_emulator() {
   case "$1" in
-    rpcs3|armsx3|armsx2|xenia|eden|steam|banananative|peanuts-native|hakux|sm2-emu|lichii|hokkaido) return 0 ;;
+    rpcs3|armsx3|armsx2|xenia|eden|steam|banananative|peanuts-native|hakux|sm2-emu|lichii|hokkaido|ares|aethersx2|azahar|cemu|dolphin|duckstation|flycast|gopher64|ppsspp|vita3k|vita3kplus|xemu) return 0 ;;
     *) echo "Unsupported emulator: $1" >&2; return 1 ;;
   esac
 }
 
 valid_driver() {
   case "$1" in
-    stock|rocknix|elite|armsx2) return 0 ;;
+    stock|rocknix|elite|armsx2|banners) return 0 ;;
     *) echo "Unsupported Turnip driver: $1" >&2; return 1 ;;
   esac
 }
@@ -27,7 +27,7 @@ valid_driver() {
 available() {
   case "$1" in
     stock) [ -r /usr/share/vulkan/icd.d/freedreno_icd.aarch64.json ] ;;
-    rocknix|elite|armsx2)
+    rocknix|elite|armsx2|banners)
       [ -s "${DRIVER_DIR}/$1/libvulkan_freedreno.so" ] &&
         [ -r "${DRIVER_DIR}/$1/freedreno_icd.aarch64.json" ]
       ;;
@@ -56,6 +56,16 @@ set_env() {
     VK_DRIVER_FILES="${DRIVER_DIR}/$1/freedreno_icd.aarch64.json"
     VK_ICD_FILENAMES="${VK_DRIVER_FILES}"
     export VK_DRIVER_FILES VK_ICD_FILENAMES
+    if [ "$1" = banners ]; then
+      release_id=""
+          if [ -r "${DRIVER_DIR}/banners/release-id" ]; then
+            IFS= read -r release_id < "${DRIVER_DIR}/banners/release-id" || :
+          fi
+          case "${release_id}" in
+            *[!a-zA-Z0-9._-]*) release_id="" ;;
+          esac
+          export MESA_SHADER_CACHE_DIR="${TURNIP_BANNERS_CACHE_DIR:-/storage/.cache/banners-turnip${release_id:+-$release_id}}"
+    fi
   fi
 }
 
@@ -63,7 +73,7 @@ action="${1:-}"
 [ "$#" -gt 0 ] && shift
 case "${action}" in
   list)
-    for driver in stock rocknix elite armsx2; do
+    for driver in stock rocknix elite armsx2 banners; do
       if available "${driver}"; then
         printf '%-10s installed\n' "${driver}"
       else
@@ -72,7 +82,7 @@ case "${action}" in
     done
     ;;
   status)
-    for emulator in rpcs3 armsx3 armsx2 xenia eden steam banananative peanuts-native hakux sm2-emu lichii hokkaido; do
+    for emulator in rpcs3 armsx3 armsx2 xenia eden steam banananative peanuts-native hakux sm2-emu lichii hokkaido ares aethersx2 azahar cemu dolphin duckstation flycast gopher64 ppsspp vita3k vita3kplus xemu; do
       printf '%-10s %s\n' "${emulator}" "$(selection "${emulator}")"
     done
     ;;

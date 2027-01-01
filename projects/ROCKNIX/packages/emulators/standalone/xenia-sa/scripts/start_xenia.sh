@@ -19,6 +19,7 @@ VSYNC=$(get_setting vsync "${PLATFORM}" "${GAME}")
 VSYNC="${VSYNC:-true}"
 DEBUG_LOGGING=$(get_setting debug_logging "${PLATFORM}" "${GAME}")
 DEBUG_LOGGING="${DEBUG_LOGGING:-false}"
+SHADER_CACHE_REPLAY=$(get_setting shader_cache_replay "${PLATFORM}" "${GAME}")
 
 # Current Xenia maps its VSync UI toggle to the inverse of Vulkan immediate
 # present mode: VSync on disables tearing/VRR-capable immediate presentation.
@@ -55,6 +56,37 @@ export SDL_VIDEODRIVER="x11"
 unset GDK_PIXBUF_MODULE_FILE
 
 
+if [ -r /usr/share/turnip/turnip-env.sh ]; then
+  . /usr/share/turnip/turnip-env.sh
+  rocknix_turnip_apply xenia "$(get_setting turnip_driver "${PLATFORM}" "${GAME}")"
+fi
+
+# The emulator already supports replaying shaders/pipelines it has stored.
+# With the opt-in accurate profile, keep the default cache for System Mesa
+# and give each installed alternate ICD its own persistent cache directory.
+# Saves and content always retain the original roots.
+if [ "${SHADER_CACHE_REPLAY}" = "accurate" ]; then
+  case "${VK_DRIVER_FILES:-}" in
+    /usr/share/turnip/banners/freedreno_icd.aarch64.json|/usr/share/turnip/armsx2/freedreno_icd.aarch64.json|/usr/share/turnip/elite/freedreno_icd.aarch64.json|/usr/share/turnip/rocknix/freedreno_icd.aarch64.json)
+      DRIVER_CACHE_KEY="${VK_DRIVER_FILES%/*}"
+      DRIVER_CACHE_KEY="${DRIVER_CACHE_KEY##*/}"
+      if [ "${DRIVER_CACHE_KEY}" = banners ] && [ -r /usr/share/turnip/banners/release-id ]; then
+        IFS= read -r RELEASE_ID < /usr/share/turnip/banners/release-id || :
+        case "${RELEASE_ID}" in
+          ""|*[!a-zA-Z0-9._-]*) ;;
+          *) DRIVER_CACHE_KEY="banners-${RELEASE_ID}" ;;
+        esac
+      fi
+      DRIVER_CACHE_DIR="${CONF_DIR}/cache-drivers/${DRIVER_CACHE_KEY}"
+      if mkdir -p "${DRIVER_CACHE_DIR}"; then
+        CACHE_DIR="${DRIVER_CACHE_DIR}"
+      else
+        echo "Xenia: alternate driver cache unavailable; using existing cache" >&2
+      fi
+      ;;
+  esac
+fi
+
 ARGS=(
   "--gpu=vulkan"
   "--vulkan_allow_present_mode_immediate=${VULKAN_ALLOW_PRESENT_MODE_IMMEDIATE}"
@@ -66,6 +98,17 @@ ARGS=(
   "--content_root=${CONTENT_DIR}"
   "--cache_root=${CACHE_DIR}"
 )
+
+# The accurate replay profile uses the known-good runtime flags from real
+# device tests. Unknown shaders are still compiled when first encountered.
+if [ "${SHADER_CACHE_REPLAY}" = "accurate" ]; then
+  ARGS+=(
+    "--store_shaders=true"
+    "--async_shader_compilation=false"
+    "--async_shader_skip_draws=false"
+  )
+  echo "Xenia: accurate shader cache replay (${CACHE_DIR})"
+fi
 
 case "${DEBUG_LOGGING}" in
   true|1|on|yes)
@@ -90,9 +133,5 @@ if [ -n "${ROM}" ]; then
   ARGS+=("${ROM}")
 fi
 
-if [ -r /usr/share/turnip/turnip-env.sh ]; then
-  . /usr/share/turnip/turnip-env.sh
-  rocknix_turnip_apply xenia "$(get_setting turnip_driver "${PLATFORM}" "${GAME}")"
-fi
 
 /usr/bin/xenia_edge "${ARGS[@]}"

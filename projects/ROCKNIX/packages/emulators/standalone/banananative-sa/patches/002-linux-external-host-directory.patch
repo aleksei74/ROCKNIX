@@ -1,8 +1,8 @@
 diff --git a/linux/appimage/AppRun b/linux/appimage/AppRun
 --- a/linux/appimage/AppRun
 +++ b/linux/appimage/AppRun
-@@ -10,7 +10,7 @@
- # Settings: ~/.config/banananative/settings.env (every game) and <title ID>.env (one game), lines KEY=VALUE
+@@ -11,7 +11,7 @@
+ # Settings: ~/.config/banananative/settings.env (every game), switch.env or switch2.env (a console's games) and <title ID>.env (one game), lines KEY=VALUE
  # (docs/env_switches.tsv). Saves, caches and logs: ~/.local/share/banananative/<title ID>/.
  APPDIR=${APPDIR:-$(cd "$(dirname "$0")" && pwd)}
 -BIN="$APPDIR/usr/bin"
@@ -10,10 +10,29 @@ diff --git a/linux/appimage/AppRun b/linux/appimage/AppRun
  ids() { for f in "$BIN"/nxhost_*; do [ -x "$f" ] && echo "${f##*/nxhost_}"; done; }
  # launcher.log: one block per start (what was asked, the display environment, why it stopped), since Steam shows none of it
  LLOG="${XDG_DATA_HOME:-$HOME/.local/share}/banananative/launcher.log"; mkdir -p "${LLOG%/*}" 2>/dev/null
+@@ -155,7 +155,7 @@
+         zt=; zp=; ze=0; for za in "$@"; do case "$za" in --text=*) zt=${za#--text=} ;; --progress) zp=1 ;; --error) ze=1 ;; esac; done
+         if [ -n "$zp" ]; then while IFS= read -r zl; do case "$zl" in "# "*) echo "stage: ${zl#\# }" ;; esac; done; return 0; fi
+         [ -z "$zt" ] || printf '%b\n' "$zt" >&2; return $ze; }
+-  if pgrep -f "[u]sr/bin/nxhost_" >/dev/null; then Z --error --text="A game is running. Close it first: preparing needs the memory."; return; fi
++  if pgrep -f "/[n]xhost_[0-9A-F]{16}([[:space:]]|$)" >/dev/null; then Z --error --text="A game is running. Close it first: preparing needs the memory."; return; fi
+   if pgrep -f "[s]cripts/pack_android.py" >/dev/null; then Z --error --text="A game is already being prepared."; return; fi
+   f=$1
+   [ -n "$PLAIN" ] || f=$(zenity --file-selection --title="The game file (.nup) to prepare" --filename="$HOME/Games/" --file-filter="Game file (.nup) | *.nup" 2>/dev/null) || return
+@@ -331,6 +331,9 @@
+ write_settings
+ # settings: defaults, then settings.env, then the console's switch.env or switch2.env, then <ID>.env; a variable already in the environment wins over them all
+ loadenvs "$ID"
++# Select the same profile as the verified pack and executable link.
++export NX_GAME="$ID"
++if [ -z "${NX_PROGRAM:-}" ] && [ -n "${DM_PROGRAM:-}" ]; then export NX_PROGRAM="$DM_PROGRAM"; fi
+ setdef DM_VK_PRUNE_MS 3   # texture cache evictions spread over frames: all at once they froze a frame for about a second
+ setdef DM_VK_PREPARE_MAX_S 0   # the compiling-shaders screen stays until every saved shader is made, or Skip: the host's own limit (5 s with a pipeline cache on Turnip) left the rest to freeze the game
+ setdef DM_OPMODE handheld; setdef DM_GRAPHICS_SCALE 2; setdef DM_MEM_FILEBACK_KINDS shader,texture
 diff --git a/linux/appimage/launcher.py b/linux/appimage/launcher.py
 --- a/linux/appimage/launcher.py
 +++ b/linux/appimage/launcher.py
-@@ -33,7 +33,9 @@
+@@ -34,7 +34,9 @@
  SRC = source()
  
  def hosts():
@@ -24,3 +43,12 @@ diff --git a/linux/appimage/launcher.py b/linux/appimage/launcher.py
  
  def tsv(path):
      d = {}
+@@ -434,7 +436,7 @@
+     # ---- preparing
+     def prepare(self, nup, full=None):
+         i = ID_RE.search(os.path.basename(nup)).group(1).upper()
+-        if subprocess.run(['pgrep', '-f', '[u]sr/bin/nxhost_'], stdout=subprocess.DEVNULL).returncode == 0:
++        if subprocess.run(['pgrep', '-f', '/[n]xhost_[0-9A-F]{16}([[:space:]]|$)'], stdout=subprocess.DEVNULL).returncode == 0:
+             QMessageBox.warning(self, 'BananaNative', 'A game is running. Close it first: preparing needs the memory.'); return
+         if subprocess.run(['pgrep', '-f', '[s]cripts/pack_android.py'], stdout=subprocess.DEVNULL).returncode == 0:
+             QMessageBox.warning(self, 'BananaNative', 'A game is already being prepared.'); return

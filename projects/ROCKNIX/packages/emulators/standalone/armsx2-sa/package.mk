@@ -2,8 +2,8 @@
 # Copyright (C) 2024-present ROCKNIX (https://github.com/ROCKNIX)
 
 PKG_NAME="armsx2-sa"
-PKG_VERSION="3.0.6"
-PKG_SHA256="7e534386405bb4e0e7eea033fd671315368029d29b75f86246b5ffca4dfc5401"
+PKG_VERSION="3.1"
+PKG_SHA256="1b463bdab1c507be742ae8773970ac45d33b4898039808893f3a6c0d9353f1f1"
 PKG_LICENSE="GPL-3.0-or-later"
 PKG_SITE="https://github.com/ARMSX2/ARMSX2"
 PKG_URL="${PKG_SITE}/archive/${PKG_VERSION}.tar.gz"
@@ -46,7 +46,7 @@ pre_configure_target() {
     -DLTO_PCSX2_CORE=ON
     -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON
     -DUSE_VULKAN=ON
-    # ARMSX2 2.6.6.8's Eden-derived frame-generation sources are optional on
+    # ARMSX2's Eden-derived frame-generation sources are optional on
     # desktop builds. Enable them for the native Linux Vulkan path.
     -DARMSX2_ENABLE_LSFG=ON
     -DUSE_OPENGL=ON

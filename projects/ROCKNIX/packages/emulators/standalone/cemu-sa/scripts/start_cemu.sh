@@ -118,6 +118,7 @@ UPSCALE_FILTER=$(get_setting upscale_filter wiiu "${FILE}")
 DOWNSCALE_FILTER=$(get_setting downscale_filter wiiu "${FILE}")
 FULLSCREEN_SCALING=$(get_setting fullscreen_scaling wiiu "${FILE}")
 ASYNC_SHADER_COMPILE=$(get_setting async_shader_compile wiiu "${FILE}")
+SHADER_CACHE_REPLAY=$(get_setting shader_cache_replay wiiu "${FILE}")
 VK_ACCURATE_BARRIER=$(get_setting vk_accurate_barriers wiiu "${FILE}")
 
 OVERLAY_POSITION=$(get_setting overlay_position wiiu "${FILE}")
@@ -164,6 +165,13 @@ do
 done
 
 UUID0="0_$(control-gen | awk 'BEGIN {FS="\""} /^DEVICE/ {print $2;exit}')"
+# SDL3 HIDAPI may claim InputPlumber's virtual DualSense with a different GUID.
+# Keep the evdev GUID used by control-gen and the ROCKNIX controller profile.
+if [ -n "${SDL_GAMECONTROLLERCONFIG_FILE:-}" ] &&
+   grep -Fq -- "${UUID0#0_},InputPlumber GameController," "${SDL_GAMECONTROLLERCONFIG_FILE}"; then
+  export SDL_JOYSTICK_HIDAPI_PS5=0
+fi
+
 # Check for js0, else fall back to joypad
 if grep -q "js0" /proc/bus/input/devices; then
   CONTROLLER0=$(grep -b4 js0 /proc/bus/input/devices | awk 'BEGIN {FS="\""}; /Name/ {printf $2}')
@@ -244,6 +252,13 @@ xmlstarlet ed --inplace -u "//Graphic/FullscreenScaling" -v "$FULLSCREEN_SCALING
 
 # Async shader compile
 [[ -z $ASYNC_SHADER_COMPILE ]] && ASYNC_SHADER_COMPILE="true"
+# Cemu automatically loads its persistent shader/stable pipeline cache
+# during Vulkan startup. Compile missing pipelines synchronously in the
+# opt-in accurate mode rather than skipping draws while they compile.
+if [ "${SHADER_CACHE_REPLAY}" = "accurate" ] && [ "${RENDERER}" = "1" ]; then
+  ASYNC_SHADER_COMPILE="false"
+  echo "Cemu: accurate shader cache replay (Vulkan)"
+fi
 xmlstarlet ed --inplace -u "//Graphic/AsyncCompile" -v "$ASYNC_SHADER_COMPILE" ${CEMU_CONFIG_ROOT}/settings.xml
 
 # VK accurate barrier
